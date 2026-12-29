@@ -60,6 +60,21 @@ class GroupsTab extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
+          if (store.errorMessage.isNotEmpty) ...[
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: SplitNowColors.amber.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: SplitNowColors.amber.withValues(alpha: 0.5)),
+              ),
+              child: Text(
+                store.errorMessage,
+                style: const TextStyle(color: SplitNowColors.amber, fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (store.groups.isEmpty)
             Card(
               child: Padding(

@@ -409,57 +409,60 @@ class SplitNowStore extends ChangeNotifier {
     );
   }
 
-  Future<List<Map<String, dynamic>>> _fsListCollection(String path) async {
+  Future<List<Map<String, dynamic>>> _fsRunQuery({
+    String parentPath = '',
+    required String collectionId,
+    Map<String, dynamic>? where,
+  }) async {
     final token = await _validToken();
-    final resp = await _http.request(
-      'GET',
-      '${SplitNowConfig.firestoreRoot}/$path?pageSize=200',
+    final url = parentPath.isEmpty
+        ? '${SplitNowConfig.firestoreRoot}:runQuery'
+        : '${SplitNowConfig.firestoreRoot}/$parentPath:runQuery';
+    final structuredQuery = <String, dynamic>{
+      'from': [
+        {'collectionId': collectionId}
+      ],
+      if (where != null) 'where': where,
+    };
+    final resp = await _http.requestList(
+      'POST',
+      url,
       headers: {'Authorization': 'Bearer $token'},
+      jsonBody: {'structuredQuery': structuredQuery},
     );
-    if (!resp.ok) return [];
-    final docs = (resp.body['documents'] as List?) ?? const [];
-    return docs.whereType<Map<String, dynamic>>().map(_fromFsDoc).toList();
+    if (!resp.ok) {
+      final msg = resp.errorMessage.isNotEmpty ? resp.errorMessage : 'HTTP ${resp.statusCode}';
+      throw StateError('Query $collectionId failed: $msg');
+    }
+    final out = <Map<String, dynamic>>[];
+    for (final row in resp.items) {
+      if (row is Map<String, dynamic> && row['document'] is Map<String, dynamic>) {
+        out.add(_fromFsDoc(row['document'] as Map<String, dynamic>));
+      }
+    }
+    return out;
   }
 
-  Future<List<Map<String, dynamic>>> _runGroupsQuery() async {
-    final token = await _validToken();
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-    try {
-      final req = await client.postUrl(Uri.parse('${SplitNowConfig.firestoreRoot}:runQuery'));
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-      req.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
-      req.add(utf8.encode(jsonEncode({
-        'structuredQuery': {
-          'from': [
-            {'collectionId': 'groups'}
-          ],
-          'where': {
-            'fieldFilter': {
-              'field': {'fieldPath': 'memberUids'},
-              'op': 'ARRAY_CONTAINS',
-              'value': {'stringValue': _uid},
-            }
-          }
-        }
-      })));
-      final resp = await req.close().timeout(const Duration(seconds: 15));
-      final text = await utf8.decoder.bind(resp).join();
-      if (resp.statusCode < 200 || resp.statusCode >= 300) return [];
-      final decoded = jsonDecode(text);
-      if (decoded is! List) return [];
-      final out = <Map<String, dynamic>>[];
-      for (final row in decoded) {
-        if (row is Map<String, dynamic> && row['document'] is Map<String, dynamic>) {
-          out.add(_fromFsDoc(row['document'] as Map<String, dynamic>));
-        }
-      }
-      return out;
-    } catch (_) {
-      return [];
-    } finally {
-      client.close();
+  Future<List<Map<String, dynamic>>> _fsListCollection(String path) async {
+    final idx = path.lastIndexOf('/');
+    if (idx <= 0) {
+      return _fsRunQuery(collectionId: path);
     }
+    final parentPath = path.substring(0, idx);
+    final collectionId = path.substring(idx + 1);
+    return _fsRunQuery(parentPath: parentPath, collectionId: collectionId);
   }
+
+  Future<List<Map<String, dynamic>>> _runGroupsQuery() => _fsRunQuery(
+        collectionId: 'groups',
+        where: {
+          'fieldFilter': {
+            'field': {'fieldPath': 'memberUids'},
+            'op': 'ARRAY_CONTAINS',
+            'value': {'stringValue': _uid},
+          }
+        },
+      );
 
   Future<void> _ensureUserProfiles({String initPhone = '', String initName = ''}) async {
     final existingUser = await _fsGetDoc('users/$_uid');

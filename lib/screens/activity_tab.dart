@@ -61,6 +61,21 @@ class _ActivityTabState extends State<ActivityTab> {
       onRefresh: widget.store.loadAllData,
       child: Column(
         children: [
+          if (widget.store.errorMessage.isNotEmpty)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: SplitNowColors.amber.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: SplitNowColors.amber.withValues(alpha: 0.5)),
+              ),
+              child: Text(
+                widget.store.errorMessage,
+                style: const TextStyle(color: SplitNowColors.amber, fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: TextField(
