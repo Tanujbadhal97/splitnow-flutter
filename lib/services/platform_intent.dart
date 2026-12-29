@@ -24,4 +24,12 @@ class PlatformIntent {
       return false;
     }
   }
+
+  static Future<String?> getStorageDir() async {
+    try {
+      return await _channel.invokeMethod<String>('getStorageDir');
+    } catch (_) {
+      return null;
+    }
+  }
 }

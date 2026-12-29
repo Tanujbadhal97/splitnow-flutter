@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../calc/split_calc.dart';
 import '../models/models.dart';
 import 'api_client.dart';
+import 'platform_intent.dart';
 
 class SplitNowConfig {
   static const String apiBaseUrl = 'https://splitnow.cloud.run';
@@ -16,8 +17,10 @@ class SplitNowConfig {
   static const String firebaseApiKey = 'AIzaSyB3ewV_nNkVuaWhezfcmRz0xgHn5QxofV4';
   static const String syntheticSuffix = '@users.splitnow.cloud.run';
 
-  static String get firestoreRoot =>
-      'https://firestore.googleapis.com/v1/projects/$firebaseProjectId/databases/$firestoreDbId/documents';
+  static String get docPrefix =>
+      'projects/$firebaseProjectId/databases/$firestoreDbId/documents';
+
+  static String get firestoreRoot => 'https://firestore.googleapis.com/v1/$docPrefix';
 }
 
 class SplitNowStore extends ChangeNotifier {
@@ -29,6 +32,7 @@ class SplitNowStore extends ChangeNotifier {
   bool syncing = false;
   String lang = 'en';
   String errorMessage = '';
+  String _storageDir = '';
 
   String _uid = '';
   String _email = '';
@@ -43,6 +47,7 @@ class SplitNowStore extends ChangeNotifier {
 
   bool get isSignedIn => _uid.isNotEmpty && _idToken.isNotEmpty;
   String get uid => _uid;
+  String get displayName => _displayName.isEmpty ? (userProfile?.displayName ?? 'You') : _displayName;
   String get authDisplayEmail => _email;
 
   String get formattedAccountHandle {
@@ -56,10 +61,17 @@ class SplitNowStore extends ChangeNotifier {
     return _email;
   }
 
-  File get _sessionFile => File('${Directory.systemTemp.path}/splitnow_session.json');
+  File get _sessionFile {
+    final dir = _storageDir.isNotEmpty ? _storageDir : Directory.systemTemp.path;
+    return File('$dir/splitnow_session.json');
+  }
 
   Future<void> init() async {
     try {
+      final nativeDir = await PlatformIntent.getStorageDir();
+      if (nativeDir != null && nativeDir.isNotEmpty) {
+        _storageDir = nativeDir;
+      }
       if (await _sessionFile.exists()) {
         final raw = jsonDecode(await _sessionFile.readAsString());
         if (raw is Map<String, dynamic>) {
@@ -72,6 +84,7 @@ class SplitNowStore extends ChangeNotifier {
             _displayName = (raw['displayName'] ?? '').toString();
             final ok = await _refreshIdToken();
             if (ok) {
+              await _ensureUserProfiles(initName: _displayName);
               await loadAllData();
               _startPolling();
             } else {
@@ -164,6 +177,15 @@ class SplitNowStore extends ChangeNotifier {
     _tokenExpiresAt = DateTime.now().add(Duration(seconds: expiresSec));
     await _saveSession();
     return _idToken.isNotEmpty;
+  }
+
+  String _extractFsError(ApiResponse resp, String fallback) {
+    final err = resp.body['error'];
+    if (err is Map && err['message'] != null) {
+      return '$fallback (${err['message']})';
+    }
+    if (err is String && err.isNotEmpty) return '$fallback ($err)';
+    return '$fallback (HTTP ${resp.statusCode})';
   }
 
   // ---- Auth ----
@@ -329,7 +351,44 @@ class SplitNowStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- Firestore REST helpers ----
+  // ---- Firestore REST helpers (ALWAYS use REQUEST_TIME for rule-checked timestamps!) ----
+  Map<String, dynamic> _writeUpdate({
+    required String path,
+    required Map<String, dynamic> fields,
+    List<String>? updateMask,
+    List<String> serverTimeFields = const [],
+    bool? exists,
+  }) {
+    final write = <String, dynamic>{
+      'update': {
+        'name': '${SplitNowConfig.docPrefix}/$path',
+        'fields': _toFsFields(fields),
+      },
+    };
+    if (updateMask != null && updateMask.isNotEmpty) {
+      write['updateMask'] = {'fieldPaths': updateMask};
+    }
+    if (exists != null) {
+      write['currentDocument'] = {'exists': exists};
+    }
+    if (serverTimeFields.isNotEmpty) {
+      write['updateTransforms'] = serverTimeFields
+          .map((f) => {'fieldPath': f, 'setToServerValue': 'REQUEST_TIME'})
+          .toList();
+    }
+    return write;
+  }
+
+  Future<ApiResponse> _fsCommitWrites(List<Map<String, dynamic>> writes) async {
+    final token = await _validToken();
+    return _http.request(
+      'POST',
+      '${SplitNowConfig.firestoreRoot}:commit',
+      headers: {'Authorization': 'Bearer $token'},
+      jsonBody: {'writes': writes},
+    );
+  }
+
   Future<Map<String, dynamic>?> _fsGetDoc(String path) async {
     final token = await _validToken();
     final resp = await _http.request(
@@ -341,32 +400,13 @@ class SplitNowStore extends ChangeNotifier {
     return _fromFsDoc(resp.body);
   }
 
-  Future<bool> _fsPatchDoc(
-    String path,
-    Map<String, dynamic> data, {
-    List<String>? mask,
-  }) async {
+  Future<ApiResponse> _fsDeleteDoc(String path) async {
     final token = await _validToken();
-    final query = mask != null && mask.isNotEmpty
-        ? '?${mask.map((f) => 'updateMask.fieldPaths=${Uri.encodeQueryComponent(f)}').join('&')}'
-        : '';
-    final resp = await _http.request(
-      'PATCH',
-      '${SplitNowConfig.firestoreRoot}/$path$query',
-      headers: {'Authorization': 'Bearer $token'},
-      jsonBody: {'fields': _toFsFields(data)},
-    );
-    return resp.ok;
-  }
-
-  Future<bool> _fsDeleteDoc(String path) async {
-    final token = await _validToken();
-    final resp = await _http.request(
+    return _http.request(
       'DELETE',
       '${SplitNowConfig.firestoreRoot}/$path',
       headers: {'Authorization': 'Bearer $token'},
     );
-    return resp.ok;
   }
 
   Future<List<Map<String, dynamic>>> _fsListCollection(String path) async {
@@ -422,8 +462,10 @@ class SplitNowStore extends ChangeNotifier {
   }
 
   Future<void> _ensureUserProfiles({String initPhone = '', String initName = ''}) async {
-    final now = DateTime.now().toUtc();
     final existingUser = await _fsGetDoc('users/$_uid');
+    final phoneMatch = RegExp(r'^p(\d{10})@users\.splitnow\.cloud\.run$')
+        .firstMatch(_email.toLowerCase());
+    final fallbackPhone = initPhone.isNotEmpty ? initPhone : (phoneMatch?.group(1) ?? '');
     final name = (initName.isNotEmpty
             ? initName
             : (_displayName.isNotEmpty
@@ -434,26 +476,33 @@ class SplitNowStore extends ChangeNotifier {
     _displayName = safeName;
 
     if (existingUser == null) {
-      await _fsPatchDoc('users/$_uid', {
-        'uid': _uid,
-        'displayName': safeName,
-        'photoURL': '',
-        'createdAt': now,
-        'updatedAt': now,
-      });
+      await _fsCommitWrites([
+        _writeUpdate(
+          path: 'users/$_uid',
+          fields: {'uid': _uid, 'displayName': safeName, 'photoURL': ''},
+          serverTimeFields: ['createdAt', 'updatedAt'],
+          exists: false,
+        ),
+      ]);
     }
 
     final existingPriv = await _fsGetDoc('users_private/$_uid');
     if (existingPriv == null) {
       final isSynth = _email.toLowerCase().endsWith(SplitNowConfig.syntheticSuffix);
-      final cleanPhone = normalizePhone(initPhone);
-      await _fsPatchDoc('users_private/$_uid', {
-        'uid': _uid,
-        'email': isSynth ? '' : _email,
-        'phone': cleanPhone.length == 10 ? cleanPhone : '',
-        'lang': lang,
-        'updatedAt': now,
-      });
+      final cleanPhone = normalizePhone(fallbackPhone);
+      await _fsCommitWrites([
+        _writeUpdate(
+          path: 'users_private/$_uid',
+          fields: {
+            'uid': _uid,
+            'email': isSynth ? '' : _email,
+            'phone': cleanPhone.length == 10 ? cleanPhone : '',
+            'lang': lang,
+          },
+          serverTimeFields: ['updatedAt'],
+          exists: false,
+        ),
+      ]);
       userProfile = UserProfile(
         uid: _uid,
         displayName: safeName,
@@ -497,7 +546,6 @@ class SplitNowStore extends ChangeNotifier {
         );
       }
 
-      // Suppress unused helper warning via keeping code clean
       final groupDocs = await _runGroupsQuery();
       final built = <GroupModel>[];
       for (final gMap in groupDocs) {
@@ -511,17 +559,24 @@ class SplitNowStore extends ChangeNotifier {
         final exps = results[0]
             .map((e) => ExpenseItem.fromMap((e['__id'] ?? '').toString(), e))
             .toList()
-          ..sort((a, b) => b.date.compareTo(a.date));
+          ..sort((a, b) {
+            final cmp = b.date.compareTo(a.date);
+            if (cmp != 0) return cmp;
+            return (b.updatedAt ?? DateTime(2000)).compareTo(a.updatedAt ?? DateTime(2000));
+          });
         final sets = results[1]
             .map((s) => SettlementItem.fromMap((s['__id'] ?? '').toString(), s))
             .toList()
-          ..sort((a, b) => b.date.compareTo(a.date));
+          ..sort((a, b) {
+            final cmp = b.date.compareTo(a.date);
+            if (cmp != 0) return cmp;
+            return (b.createdAt ?? DateTime(2000)).compareTo(a.createdAt ?? DateTime(2000));
+          });
         built.add(base.copyWith(expenses: exps, settlements: sets));
       }
       built.sort((a, b) =>
           (b.updatedAt ?? DateTime(2000)).compareTo(a.updatedAt ?? DateTime(2000)));
       groups = built;
-      // Keep _fsQueryGroupsByMember referenced? No, removed if unused later.
       errorMessage = '';
     } catch (e) {
       errorMessage = e.toString();
@@ -531,10 +586,39 @@ class SplitNowStore extends ChangeNotifier {
     }
   }
 
-  Future<bool> updateUserPrivate(Map<String, dynamic> patch) async {
-    final fields = <String, dynamic>{...patch, 'updatedAt': DateTime.now().toUtc()};
-    final ok = await _fsPatchDoc('users_private/$_uid', fields, mask: fields.keys.toList());
-    if (ok && userProfile != null) {
+  Future<String?> updateUserPrivate(Map<String, dynamic> patch) async {
+    final existing = await _fsGetDoc('users_private/$_uid');
+    final isSynth = _email.toLowerCase().endsWith(SplitNowConfig.syntheticSuffix);
+    final ApiResponse resp;
+    if (existing == null) {
+      resp = await _fsCommitWrites([
+        _writeUpdate(
+          path: 'users_private/$_uid',
+          fields: {
+            'uid': _uid,
+            'email': isSynth ? '' : _email,
+            'phone': (patch['phone'] ?? userProfile?.phone ?? '').toString(),
+            if ((patch['upiId'] ?? userProfile?.upiId ?? '').toString().isNotEmpty)
+              'upiId': (patch['upiId'] ?? userProfile?.upiId ?? '').toString(),
+            'lang': (patch['lang'] ?? lang).toString(),
+          },
+          serverTimeFields: ['updatedAt'],
+          exists: false,
+        ),
+      ]);
+    } else {
+      resp = await _fsCommitWrites([
+        _writeUpdate(
+          path: 'users_private/$_uid',
+          fields: patch,
+          updateMask: patch.keys.toList(),
+          serverTimeFields: ['updatedAt'],
+        ),
+      ]);
+    }
+    if (!resp.ok) return _extractFsError(resp, 'Could not save profile');
+
+    if (userProfile != null) {
       userProfile = userProfile!.copyWith(
         phone: patch.containsKey('phone') ? patch['phone'].toString() : null,
         upiId: patch.containsKey('upiId') ? patch['upiId'].toString() : null,
@@ -555,10 +639,10 @@ class SplitNowStore extends ChangeNotifier {
         await loadAllData(silent: true);
       }
     }
-    return ok;
+    return null;
   }
 
-  String _randomId([int len = 18]) {
+  String _randomId([int len = 20]) {
     const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     return List.generate(len, (_) => chars[_rng.nextInt(chars.length)]).join();
   }
@@ -575,14 +659,14 @@ class SplitNowStore extends ChangeNotifier {
     required List<GroupMember> extraFriends,
   }) async {
     final cleanName = name.trim();
-    if (cleanName.isEmpty) return 'Enter a group name.';
-    final now = DateTime.now().toUtc();
-    final expires = now.add(const Duration(days: 7));
+    if (cleanName.isEmpty) return lang == 'hi' ? 'ग्रुप का नाम लिखें।' : 'Enter a group name.';
+    final safeName = cleanName.length > 80 ? cleanName.substring(0, 80) : cleanName;
+    final expires = DateTime.now().toUtc().add(const Duration(days: 7));
     final gid = _randomId(20);
     final code = _randomInviteCode();
     final ownerMember = GroupMember(
       id: 'm_${_randomId(10)}',
-      name: _displayName.isEmpty ? 'You' : _displayName,
+      name: displayName,
       phone: normalizePhone(userProfile?.phone ?? ''),
       email: (userProfile?.email ?? ''),
       upiId: (userProfile?.upiId ?? ''),
@@ -591,58 +675,80 @@ class SplitNowStore extends ChangeNotifier {
     );
     final allMembers = [ownerMember, ...extraFriends];
 
-    final groupOk = await _fsPatchDoc('groups/$gid', {
-      'ownerId': _uid,
-      'inviteCode': code,
-      'inviteExpiresAt': expires,
-      'inviteRevoked': false,
-      'name': cleanName.length > 80 ? cleanName.substring(0, 80) : cleanName,
-      'theme': theme,
-      'currency': currency,
-      'memberUids': [_uid],
-      'members': allMembers.map((m) => m.toMap()).toList(),
-      'createdAt': now,
-      'updatedAt': now,
-    });
-    if (!groupOk) return 'Could not create group.';
-
-    await _fsPatchDoc('invites/$code', {
-      'inviteCode': code,
-      'groupId': gid,
-      'groupName': cleanName.length > 80 ? cleanName.substring(0, 80) : cleanName,
-      'theme': theme,
-      'currency': currency,
-      'ownerId': _uid,
-      'memberCount': allMembers.length,
-      'revoked': false,
-      'expiresAt': expires,
-      'createdAt': now,
-    });
+    // Atomic commit: firestore.rules checks existsAfter/getAfter(group) when creating invite!
+    final resp = await _fsCommitWrites([
+      _writeUpdate(
+        path: 'groups/$gid',
+        fields: {
+          'ownerId': _uid,
+          'inviteCode': code,
+          'inviteExpiresAt': expires,
+          'inviteRevoked': false,
+          'name': safeName,
+          'theme': theme,
+          'currency': currency,
+          'memberUids': [_uid],
+          'members': allMembers.map((m) => m.toMap()).toList(),
+        },
+        serverTimeFields: ['createdAt', 'updatedAt'],
+        exists: false,
+      ),
+      _writeUpdate(
+        path: 'invites/$code',
+        fields: {
+          'inviteCode': code,
+          'groupId': gid,
+          'groupName': safeName,
+          'theme': theme,
+          'currency': currency,
+          'ownerId': _uid,
+          'memberCount': allMembers.length,
+          'revoked': false,
+          'expiresAt': expires,
+        },
+        serverTimeFields: ['createdAt'],
+        exists: false,
+      ),
+    ]);
+    if (!resp.ok) return _extractFsError(resp, 'Could not create group');
     await loadAllData();
     return null;
   }
 
   Future<String?> addMemberToGroup(GroupModel group, GroupMember friend) async {
-    final nextMembers = [...group.members.map((m) => m.toMap()), friend.toMap()];
-    final ok = await _fsPatchDoc(
-      'groups/${group.id}',
-      {'members': nextMembers, 'updatedAt': DateTime.now().toUtc()},
-      mask: ['members', 'updatedAt'],
-    );
-    if (!ok) return 'Could not add friend.';
+    final baseRaw = group.rawMembers.isNotEmpty
+        ? group.rawMembers
+        : group.members.map((m) => m.toMap()).toList();
+    final nextMembers = [...baseRaw, friend.toMap()];
+    final resp = await _fsCommitWrites([
+      _writeUpdate(
+        path: 'groups/${group.id}',
+        fields: {'members': nextMembers},
+        updateMask: ['members'],
+        serverTimeFields: ['updatedAt'],
+      ),
+    ]);
+    if (!resp.ok) return _extractFsError(resp, 'Could not add friend');
     await loadAllData(silent: true);
     return null;
   }
 
+  String _extractInviteCode(String raw) {
+    final upper = raw.trim().toUpperCase();
+    final m = RegExp(r'SN-[A-Z0-9]{6,12}').firstMatch(upper);
+    return m != null ? m.group(0)! : upper;
+  }
+
   Future<String?> joinGroupByCode(String rawCode) async {
+    final code = _extractInviteCode(rawCode);
     final token = await _validToken();
     final resp = await _http.request(
       'POST',
       '${SplitNowConfig.apiBaseUrl}/api/join-group',
       headers: {'Authorization': 'Bearer $token'},
       jsonBody: {
-        'inviteCode': rawCode.trim().toUpperCase(),
-        'displayName': _displayName,
+        'inviteCode': code,
+        'displayName': displayName,
         'phone': userProfile?.phone ?? '',
       },
     );
@@ -720,74 +826,92 @@ class SplitNowStore extends ChangeNotifier {
     required String category,
     required String date,
     required String note,
-    required String payerId,
+    required List<ExpensePayer> payers,
     required String splitMode,
     required List<ExpenseSplit> splits,
+    String? clientRequestId,
   }) async {
-    final now = DateTime.now().toUtc();
     final eid = existing?.id ?? _randomId(20);
     final nextVersion = existing == null ? 1 : (existing.version + 1);
     final cleanTitle = title.trim();
     final safeTitle = cleanTitle.length > 80 ? cleanTitle.substring(0, 80) : cleanTitle;
     final safeNote = note.trim().length > 200 ? note.trim().substring(0, 200) : note.trim();
-
-    final expPayload = {
-      'groupId': group.id,
-      'title': safeTitle,
-      'amountPaise': amountPaise,
-      'category': category,
-      'date': date,
-      'note': safeNote,
-      'payers': [
-        {'memberId': payerId, 'amountPaise': amountPaise}
-      ],
-      'splitMode': splitMode,
-      'splits': splits.map((s) => s.toMap()).toList(),
-      'version': nextVersion,
-      if (existing == null) 'clientRequestId': 'req_${_randomId(16)}',
-      'createdByUid': existing?.createdByUid ?? _uid,
-      'updatedByUid': _uid,
-      'createdAt': existing?.createdAt ?? now,
-      'updatedAt': now,
-    };
-
+    final expPath = 'groups/${group.id}/expenses/$eid';
     final histId = _randomId(18);
+    final histPath = '$expPath/history/$histId';
+
     final summary = existing == null
         ? 'Added $safeTitle (${formatMoney(amountPaise, group.currency)})'
         : 'Edited $safeTitle (${formatMoney(amountPaise, group.currency)})';
-    final histPayload = {
-      'groupId': group.id,
-      'expenseId': eid,
-      'action': existing == null ? 'created' : 'edited',
-      'actorUid': _uid,
-      'actorName': _displayName.isEmpty ? 'Member' : _displayName,
-      'version': nextVersion,
-      'summary': summary.length > 400 ? summary.substring(0, 400) : summary,
-      'createdAt': {'__serverTime': true},
-    };
 
-    final ok = await _fsCommitWrites([
-      {
-        'update': {
-          'name':
-              'projects/${SplitNowConfig.firebaseProjectId}/databases/${SplitNowConfig.firestoreDbId}/documents/groups/${group.id}/expenses/$eid',
-          'fields': _toFsFields(expPayload),
+    final expWrite = existing == null
+        ? _writeUpdate(
+            path: expPath,
+            fields: {
+              'groupId': group.id,
+              'title': safeTitle,
+              'amountPaise': amountPaise,
+              'category': category,
+              'date': date,
+              'note': safeNote,
+              'payers': payers.map((p) => p.toMap()).toList(),
+              'splitMode': splitMode,
+              'splits': splits.map((s) => s.toMap()).toList(),
+              'version': 1,
+              'clientRequestId': clientRequestId ?? 'req_${_randomId(16)}',
+              'createdByUid': _uid,
+              'updatedByUid': _uid,
+            },
+            serverTimeFields: ['createdAt', 'updatedAt'],
+            exists: false,
+          )
+        : _writeUpdate(
+            path: expPath,
+            fields: {
+              'title': safeTitle,
+              'amountPaise': amountPaise,
+              'category': category,
+              'date': date,
+              'note': safeNote,
+              'payers': payers.map((p) => p.toMap()).toList(),
+              'splitMode': splitMode,
+              'splits': splits.map((s) => s.toMap()).toList(),
+              'version': nextVersion,
+              'updatedByUid': _uid,
+            },
+            updateMask: [
+              'title',
+              'amountPaise',
+              'category',
+              'date',
+              'note',
+              'payers',
+              'splitMode',
+              'splits',
+              'version',
+              'updatedByUid',
+            ],
+            serverTimeFields: ['updatedAt'],
+          );
+
+    final resp = await _fsCommitWrites([
+      expWrite,
+      _writeUpdate(
+        path: histPath,
+        fields: {
+          'groupId': group.id,
+          'expenseId': eid,
+          'action': existing == null ? 'created' : 'edited',
+          'actorUid': _uid,
+          'actorName': displayName,
+          'version': nextVersion,
+          'summary': summary.length > 400 ? summary.substring(0, 400) : summary,
         },
-        if (existing == null) 'currentDocument': {'exists': false},
-      },
-      {
-        'update': {
-          'name':
-              'projects/${SplitNowConfig.firebaseProjectId}/databases/${SplitNowConfig.firestoreDbId}/documents/groups/${group.id}/expenses/$eid/history/$histId',
-          'fields': _toFsFields(histPayload.whereKeyNotServerTime()),
-        },
-        'currentDocument': {'exists': false},
-        'updateTransforms': [
-          {'fieldPath': 'createdAt', 'setToServerValue': 'REQUEST_TIME'},
-        ],
-      },
+        serverTimeFields: ['createdAt'],
+        exists: false,
+      ),
     ]);
-    if (!ok) return 'Could not save expense.';
+    if (!resp.ok) return _extractFsError(resp, 'Could not save expense');
     await loadAllData(silent: true);
     return null;
   }
@@ -795,32 +919,24 @@ class SplitNowStore extends ChangeNotifier {
   Future<String?> deleteExpense(GroupModel group, ExpenseItem exp) async {
     final histId = _randomId(18);
     final summary = 'Deleted ${exp.title} (${formatMoney(exp.amountPaise, group.currency)})';
-    final ok = await _fsCommitWrites([
-      {
-        'delete':
-            'projects/${SplitNowConfig.firebaseProjectId}/databases/${SplitNowConfig.firestoreDbId}/documents/groups/${group.id}/expenses/${exp.id}',
-      },
-      {
-        'update': {
-          'name':
-              'projects/${SplitNowConfig.firebaseProjectId}/databases/${SplitNowConfig.firestoreDbId}/documents/groups/${group.id}/expenses/${exp.id}/history/$histId',
-          'fields': _toFsFields({
-            'groupId': group.id,
-            'expenseId': exp.id,
-            'action': 'deleted',
-            'actorUid': _uid,
-            'actorName': _displayName.isEmpty ? 'Member' : _displayName,
-            'version': exp.version + 1,
-            'summary': summary.length > 400 ? summary.substring(0, 400) : summary,
-          }),
+    final resp = await _fsCommitWrites([
+      {'delete': '${SplitNowConfig.docPrefix}/groups/${group.id}/expenses/${exp.id}'},
+      _writeUpdate(
+        path: 'groups/${group.id}/expenses/${exp.id}/history/$histId',
+        fields: {
+          'groupId': group.id,
+          'expenseId': exp.id,
+          'action': 'deleted',
+          'actorUid': _uid,
+          'actorName': displayName,
+          'version': exp.version + 1,
+          'summary': summary.length > 400 ? summary.substring(0, 400) : summary,
         },
-        'currentDocument': {'exists': false},
-        'updateTransforms': [
-          {'fieldPath': 'createdAt', 'setToServerValue': 'REQUEST_TIME'},
-        ],
-      },
+        serverTimeFields: ['createdAt'],
+        exists: false,
+      ),
     ]);
-    if (!ok) return 'Could not delete expense.';
+    if (!resp.ok) return _extractFsError(resp, 'Could not delete expense');
     await loadAllData(silent: true);
     return null;
   }
@@ -842,24 +958,31 @@ class SplitNowStore extends ChangeNotifier {
     String note = '',
   }) async {
     final sid = _randomId(20);
-    final ok = await _fsPatchDoc('groups/${group.id}/settlements/$sid', {
-      'groupId': group.id,
-      'fromId': fromId,
-      'toId': toId,
-      'amountPaise': amountPaise,
-      'date': date,
-      if (note.trim().isNotEmpty) 'note': note.trim(),
-      'createdByUid': _uid,
-      'createdAt': DateTime.now().toUtc(),
-    });
-    if (!ok) return 'Could not record settlement.';
+    final safeNote = note.trim().length > 140 ? note.trim().substring(0, 140) : note.trim();
+    final resp = await _fsCommitWrites([
+      _writeUpdate(
+        path: 'groups/${group.id}/settlements/$sid',
+        fields: {
+          'groupId': group.id,
+          'fromId': fromId,
+          'toId': toId,
+          'amountPaise': amountPaise,
+          'date': date,
+          if (safeNote.isNotEmpty) 'note': safeNote,
+          'createdByUid': _uid,
+        },
+        serverTimeFields: ['createdAt'],
+        exists: false,
+      ),
+    ]);
+    if (!resp.ok) return _extractFsError(resp, 'Could not record settlement');
     await loadAllData(silent: true);
     return null;
   }
 
   Future<String?> undoSettlement(GroupModel group, String settlementId) async {
-    final ok = await _fsDeleteDoc('groups/${group.id}/settlements/$settlementId');
-    if (!ok) return 'Could not undo settlement.';
+    final resp = await _fsDeleteDoc('groups/${group.id}/settlements/$settlementId');
+    if (!resp.ok) return _extractFsError(resp, 'Could not undo settlement');
     await loadAllData(silent: true);
     return null;
   }
@@ -883,17 +1006,6 @@ class SplitNowStore extends ChangeNotifier {
     await _clearSession();
     notifyListeners();
     return null;
-  }
-
-  Future<bool> _fsCommitWrites(List<Map<String, dynamic>> writes) async {
-    final token = await _validToken();
-    final resp = await _http.request(
-      'POST',
-      '${SplitNowConfig.firestoreRoot}:commit',
-      headers: {'Authorization': 'Bearer $token'},
-      jsonBody: {'writes': writes},
-    );
-    return resp.ok;
   }
 
   // ---- Firestore JSON value encoding/decoding ----
@@ -962,13 +1074,5 @@ class SplitNowStore extends ChangeNotifier {
       return res;
     }
     return null;
-  }
-}
-
-extension _CleanServerTime on Map<String, dynamic> {
-  Map<String, dynamic> whereKeyNotServerTime() {
-    final copy = Map<String, dynamic>.from(this);
-    copy.removeWhere((_, v) => v is Map && v['__serverTime'] == true);
-    return copy;
   }
 }

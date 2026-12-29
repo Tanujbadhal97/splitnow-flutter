@@ -26,6 +26,14 @@ import Flutter
         let activity = UIActivityViewController(activityItems: [text], applicationActivities: nil)
         controller?.present(activity, animated: true)
         result(true)
+      case "getStorageDir":
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        if let dir = dir {
+          try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+          result(dir.path)
+        } else {
+          result(nil)
+        }
       default:
         result(FlutterMethodNotImplemented)
       }

@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../calc/split_calc.dart';
 import '../i18n/strings.dart';
+import '../services/platform_intent.dart';
 import '../services/splitnow_store.dart';
 import '../theme/splitnow_theme.dart';
 
@@ -17,6 +20,8 @@ class AccountTab extends StatefulWidget {
 class _AccountTabState extends State<AccountTab> {
   bool _editingPhone = false;
   bool _editingUpi = false;
+  bool _savingPhone = false;
+  bool _savingUpi = false;
   final _phoneCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
   final _deleteCtrl = TextEditingController();
@@ -45,7 +50,7 @@ class _AccountTabState extends State<AccountTab> {
             child: Row(
               children: [
                 MemberAvatar(
-                  name: profile?.displayName ?? 'S',
+                  name: profile?.displayName ?? widget.store.displayName,
                   colorHex: '#7C5CFF',
                   radius: 26,
                 ),
@@ -55,7 +60,7 @@ class _AccountTabState extends State<AccountTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        profile?.displayName ?? 'SplitNow',
+                        profile?.displayName ?? widget.store.displayName,
                         style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 2),
@@ -97,14 +102,38 @@ class _AccountTabState extends State<AccountTab> {
                     ],
                   )
                 else ...[
-                  TextField(
-                    controller: _phoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    maxLength: 10,
-                    decoration: InputDecoration(
-                      prefixText: '+91 ',
-                      hintText: s.mobileNumber,
-                      counterText: '',
+                  Container(
+                    decoration: BoxDecoration(
+                      color: SplitNowColors.bg,
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(color: SplitNowColors.border),
+                    ),
+                    child: Row(
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 14),
+                          child: Text(
+                            '+91',
+                            style: TextStyle(color: SplitNowColors.muted, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        Container(width: 1, height: 22, color: SplitNowColors.border),
+                        Expanded(
+                          child: TextField(
+                            controller: _phoneCtrl,
+                            keyboardType: TextInputType.phone,
+                            maxLength: 10,
+                            decoration: InputDecoration(
+                              hintText: s.mobileNumber,
+                              counterText: '',
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -112,17 +141,26 @@ class _AccountTabState extends State<AccountTab> {
                     children: [
                       ElevatedButton(
                         style: ElevatedButton.styleFrom(minimumSize: const Size(100, 40)),
-                        onPressed: () async {
-                          final digits = normalizePhone(_phoneCtrl.text);
-                          if (digits.length != 10) {
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.errBadPhone)));
-                            return;
-                          }
-                          await widget.store.updateUserPrivate({'phone': digits});
-                          if (!mounted) return;
-                          setState(() => _editingPhone = false);
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Phone saved!')));
-                        },
+                        onPressed: _savingPhone
+                            ? null
+                            : () async {
+                                final digits = normalizePhone(_phoneCtrl.text);
+                                if (digits.length != 10) {
+                                  ScaffoldMessenger.of(context)
+                                      .showSnackBar(SnackBar(content: Text(s.errBadPhone)));
+                                  return;
+                                }
+                                setState(() => _savingPhone = true);
+                                final err = await widget.store.updateUserPrivate({'phone': digits});
+                                if (!mounted) return;
+                                setState(() {
+                                  _savingPhone = false;
+                                  if (err == null) _editingPhone = false;
+                                });
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(err ?? 'Phone saved and synced!')),
+                                );
+                              },
                         child: Text(s.save),
                       ),
                       if (phone.length == 10) ...[
@@ -181,17 +219,26 @@ class _AccountTabState extends State<AccountTab> {
                     children: [
                       ElevatedButton(
                         style: ElevatedButton.styleFrom(minimumSize: const Size(100, 40)),
-                        onPressed: () async {
-                          final val = _upiCtrl.text.trim();
-                          if (!isValidUpiId(val)) {
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.errBadUpi)));
-                            return;
-                          }
-                          await widget.store.updateUserPrivate({'upiId': val});
-                          if (!mounted) return;
-                          setState(() => _editingUpi = false);
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('UPI ID saved!')));
-                        },
+                        onPressed: _savingUpi
+                            ? null
+                            : () async {
+                                final val = _upiCtrl.text.trim();
+                                if (!isValidUpiId(val)) {
+                                  ScaffoldMessenger.of(context)
+                                      .showSnackBar(SnackBar(content: Text(s.errBadUpi)));
+                                  return;
+                                }
+                                setState(() => _savingUpi = true);
+                                final err = await widget.store.updateUserPrivate({'upiId': val});
+                                if (!mounted) return;
+                                setState(() {
+                                  _savingUpi = false;
+                                  if (err == null) _editingUpi = false;
+                                });
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(err ?? 'UPI ID saved and synced!')),
+                                );
+                              },
                         child: Text(s.save),
                       ),
                       if (upi.isNotEmpty) ...[
@@ -209,7 +256,7 @@ class _AccountTabState extends State<AccountTab> {
           ),
         ),
         const SizedBox(height: 12),
-        // Language & summary
+        // Language, backup & legal
         Card(
           child: Column(
             children: [
@@ -230,10 +277,47 @@ class _AccountTabState extends State<AccountTab> {
                   for (final g in widget.store.groups) {
                     final st = computeGroupStats(g);
                     lines.add('${g.name}: ${formatMoney(st.totalSpendPaise, g.currency)}');
+                    for (final tr in st.transfers) {
+                      lines.add(
+                          '  • ${g.memberById(tr.fromId).name} → ${g.memberById(tr.toId).name}: ${formatMoney(tr.amountPaise, g.currency)}');
+                    }
                   }
                   Clipboard.setData(ClipboardData(text: lines.join('\n')));
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Summary copied')));
                 },
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.download_rounded, color: SplitNowColors.amber),
+                title: const Text('Export JSON backup'),
+                onTap: () {
+                  final payload = {
+                    'name': widget.store.displayName,
+                    'groups': widget.store.groups
+                        .map((g) => {
+                              'name': g.name,
+                              'currency': g.currency,
+                              'inviteCode': g.inviteCode,
+                              'members': g.members.map((m) => m.toMap()).toList(),
+                              'expenses': g.expenses
+                                  .map((e) => {
+                                        'title': e.title,
+                                        'amountPaise': e.amountPaise,
+                                        'date': e.date,
+                                        'category': e.category,
+                                      })
+                                  .toList(),
+                            })
+                        .toList(),
+                  };
+                  PlatformIntent.shareText(jsonEncode(payload), subject: 'SplitNow_backup.json');
+                },
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.privacy_tip_outlined, color: SplitNowColors.muted),
+                title: Text('${s.privacy} & ${s.terms}'),
+                onTap: () => PlatformIntent.openUrl('https://splitnow.cloud.run/privacy'),
               ),
             ],
           ),

@@ -44,6 +44,9 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                         }
                     }
+                    "getStorageDir" -> {
+                        result.success(filesDir.absolutePath)
+                    }
                     else -> result.notImplemented()
                 }
             }

@@ -13,6 +13,21 @@ class GroupsTab extends StatelessWidget {
   final SplitNowStore store;
   const GroupsTab({super.key, required this.store});
 
+  List<GroupMember> _knownFriends() {
+    final seen = <String, GroupMember>{};
+    for (final g in store.groups) {
+      for (final m in g.members) {
+        if (m.uid == store.uid) continue;
+        final phone = normalizePhone(m.phone);
+        final key = phone.length == 10
+            ? 'ph:$phone'
+            : (m.email.isNotEmpty ? 'em:${m.email.toLowerCase()}' : 'nm:${m.name.toLowerCase()}');
+        seen.putIfAbsent(key, () => m);
+      }
+    }
+    return seen.values.toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = S(store.lang);
@@ -84,15 +99,60 @@ class GroupsTab extends StatelessWidget {
     );
   }
 
+  bool _looksLikeSelf(String friendName, String friendPhone) {
+    final myPhone = normalizePhone(store.userProfile?.phone ?? '');
+    if (myPhone.length == 10 && friendPhone == myPhone) return true;
+    final fn = friendName.trim().toLowerCase();
+    final myName = store.displayName.trim().toLowerCase();
+    if (fn.length >= 3 && myName.length >= 3) {
+      return fn == myName || myName.startsWith('$fn ') || fn.startsWith('$myName ');
+    }
+    return false;
+  }
+
   void _openNewGroupSheet(BuildContext context) {
     final s = S(store.lang);
     final nameCtrl = TextEditingController();
     final friendNameCtrl = TextEditingController();
     final friendPhoneCtrl = TextEditingController();
+    final friendEmailCtrl = TextEditingController();
+    final known = _knownFriends();
     String theme = 'trip';
     String currency = 'INR';
     final draftFriends = <GroupMember>[];
+    String warnText = '';
     bool saving = false;
+
+    void tryAddTypedFriend(StateSetter setModalState) {
+      final fn = friendNameCtrl.text.trim();
+      if (fn.isEmpty) return;
+      final digits = normalizePhone(friendPhoneCtrl.text);
+      final em = friendEmailCtrl.text.trim().toLowerCase();
+      if (_looksLikeSelf(fn, digits)) {
+        setModalState(() {
+          warnText = store.lang == 'hi'
+              ? '"$fn" आप ही लग रहे हैं — आप ग्रुप में पहले से शामिल हैं!'
+              : '"$fn" looks like you — you are already added to the group automatically!';
+        });
+        return;
+      }
+      final color = SplitNowColors.chartPalette[
+          (draftFriends.length + 1) % SplitNowColors.chartPalette.length];
+      final hex = '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
+      setModalState(() {
+        warnText = '';
+        draftFriends.add(GroupMember(
+          id: 'm_${Random().nextInt(999999)}_${DateTime.now().millisecondsSinceEpoch % 10000}',
+          name: fn.length > 80 ? fn.substring(0, 80) : fn,
+          phone: digits.length == 10 ? digits : '',
+          email: em,
+          color: hex,
+        ));
+        friendNameCtrl.clear();
+        friendPhoneCtrl.clear();
+        friendEmailCtrl.clear();
+      });
+    }
 
     showModalBottomSheet<void>(
       context: context,
@@ -149,14 +209,51 @@ class GroupsTab extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
                 Text(
-                  '${s.addFriend} (optional)',
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: SplitNowColors.muted),
+                  '${s.addFriend} (optional — you are already included)',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                    color: SplitNowColors.muted,
+                  ),
                 ),
                 const SizedBox(height: 8),
+                if (known.isNotEmpty) ...[
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: known.take(8).map((kf) {
+                      final added = draftFriends.any((d) =>
+                          (d.phone.isNotEmpty && d.phone == normalizePhone(kf.phone)) ||
+                          d.name.toLowerCase() == kf.name.toLowerCase());
+                      return ActionChip(
+                        backgroundColor: added
+                            ? SplitNowColors.mint.withValues(alpha: 0.2)
+                            : SplitNowColors.surface2,
+                        label: Text(added ? '✓ ${kf.name}' : '+ ${kf.name}'),
+                        onPressed: () {
+                          if (added) return;
+                          setModalState(() {
+                            draftFriends.add(GroupMember(
+                              id: 'm_${Random().nextInt(999999)}_${draftFriends.length}',
+                              name: kf.name,
+                              phone: normalizePhone(kf.phone),
+                              email: kf.email,
+                              color: kf.color,
+                            ));
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 TextField(
                   controller: friendNameCtrl,
+                  onChanged: (_) {
+                    if (warnText.isNotEmpty) setModalState(() => warnText = '');
+                  },
                   decoration: InputDecoration(hintText: s.friendName),
                 ),
                 const SizedBox(height: 8),
@@ -169,8 +266,11 @@ class GroupsTab extends StatelessWidget {
                   child: Row(
                     children: [
                       const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 12),
-                        child: Text('+91', style: TextStyle(color: SplitNowColors.muted, fontWeight: FontWeight.w700)),
+                        padding: EdgeInsets.symmetric(horizontal: 14),
+                        child: Text(
+                          '+91',
+                          style: TextStyle(color: SplitNowColors.muted, fontWeight: FontWeight.w700),
+                        ),
                       ),
                       Container(width: 1, height: 22, color: SplitNowColors.border),
                       Expanded(
@@ -188,33 +288,39 @@ class GroupsTab extends StatelessWidget {
                           ),
                         ),
                       ),
-                      TextButton(
-                        onPressed: () {
-                          final fn = friendNameCtrl.text.trim();
-                          if (fn.isEmpty) return;
-                          final digits = normalizePhone(friendPhoneCtrl.text);
-                          final color = SplitNowColors.chartPalette[
-                              (draftFriends.length + 1) % SplitNowColors.chartPalette.length];
-                          final hex =
-                              '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
-                          setModalState(() {
-                            draftFriends.add(GroupMember(
-                              id: 'm_${Random().nextInt(999999)}_${draftFriends.length}',
-                              name: fn,
-                              phone: digits.length == 10 ? digits : '',
-                              color: hex,
-                            ));
-                            friendNameCtrl.clear();
-                            friendPhoneCtrl.clear();
-                          });
-                        },
-                        child: Text(s.addFriend),
-                      ),
                     ],
                   ),
                 ),
-                if (draftFriends.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: friendEmailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(hintText: 'Email (optional)'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                  onPressed: () => tryAddTypedFriend(setModalState),
+                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                  label: Text(s.addFriend),
+                ),
+                if (warnText.isNotEmpty) ...[
                   const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: SplitNowColors.amber.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: SplitNowColors.amber.withValues(alpha: 0.45)),
+                    ),
+                    child: Text(
+                      warnText,
+                      style: const TextStyle(color: SplitNowColors.amber, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+                if (draftFriends.isNotEmpty) ...[
+                  const SizedBox(height: 10),
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
@@ -232,6 +338,11 @@ class GroupsTab extends StatelessWidget {
                   onPressed: saving
                       ? null
                       : () async {
+                          final pendingName = friendNameCtrl.text.trim();
+                          if (pendingName.isNotEmpty &&
+                              !_looksLikeSelf(pendingName, normalizePhone(friendPhoneCtrl.text))) {
+                            tryAddTypedFriend(setModalState);
+                          }
                           setModalState(() => saving = true);
                           final err = await store.createGroup(
                             name: nameCtrl.text,
@@ -245,9 +356,18 @@ class GroupsTab extends StatelessWidget {
                             ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(err)));
                           } else {
                             Navigator.pop(ctx);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Group created!')),
+                            );
                           }
                         },
-                  child: Text(s.createGroup),
+                  child: saving
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                        )
+                      : Text(s.createGroup),
                 ),
               ],
             ),
@@ -277,6 +397,11 @@ class GroupsTab extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(s.joinGroup, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              const Text(
+                'Enter code (SN-XXXXXX) or paste the full invite link.',
+                style: TextStyle(color: SplitNowColors.muted, fontSize: 12.5),
+              ),
               const SizedBox(height: 12),
               TextField(
                 controller: codeCtrl,
@@ -296,9 +421,18 @@ class GroupsTab extends StatelessWidget {
                           ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(err)));
                         } else {
                           Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Joined group!')),
+                          );
                         }
                       },
-                child: Text(s.joinGroup),
+                child: joining
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                      )
+                    : Text(s.joinGroup),
               ),
             ],
           ),

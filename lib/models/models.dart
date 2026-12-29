@@ -260,6 +260,7 @@ class GroupModel {
   final String currency;
   final List<String> memberUids;
   final List<GroupMember> members;
+  final List<Map<String, dynamic>> rawMembers;
   final List<ExpenseItem> expenses;
   final List<SettlementItem> settlements;
   final DateTime? createdAt;
@@ -276,6 +277,7 @@ class GroupModel {
     this.currency = 'INR',
     required this.memberUids,
     required this.members,
+    this.rawMembers = const [],
     this.expenses = const [],
     this.settlements = const [],
     this.createdAt,
@@ -296,6 +298,7 @@ class GroupModel {
     List<ExpenseItem>? expenses,
     List<SettlementItem>? settlements,
     List<GroupMember>? members,
+    List<Map<String, dynamic>>? rawMembers,
     List<String>? memberUids,
   }) =>
       GroupModel(
@@ -309,31 +312,36 @@ class GroupModel {
         currency: currency,
         memberUids: memberUids ?? this.memberUids,
         members: members ?? this.members,
+        rawMembers: rawMembers ?? this.rawMembers,
         expenses: expenses ?? this.expenses,
         settlements: settlements ?? this.settlements,
         createdAt: createdAt,
         updatedAt: updatedAt,
       );
 
-  factory GroupModel.fromMap(String id, Map<String, dynamic> map) => GroupModel(
-        id: id,
-        ownerId: (map['ownerId'] ?? '').toString(),
-        inviteCode: (map['inviteCode'] ?? '').toString(),
-        inviteExpiresAt: _parseDate(map['inviteExpiresAt']),
-        inviteRevoked: map['inviteRevoked'] == true,
-        name: (map['name'] ?? '').toString(),
-        theme: (map['theme'] ?? 'trip').toString(),
-        currency: (map['currency'] ?? 'INR').toString(),
-        memberUids: ((map['memberUids'] as List?) ?? const [])
-            .map((e) => e.toString())
-            .toList(),
-        members: ((map['members'] as List?) ?? const [])
-            .whereType<Map>()
-            .map((m) => GroupMember.fromMap(m.cast<String, dynamic>()))
-            .toList(),
-        createdAt: _parseDate(map['createdAt']),
-        updatedAt: _parseDate(map['updatedAt']),
-      );
+  factory GroupModel.fromMap(String id, Map<String, dynamic> map) {
+    final raws = ((map['members'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m.cast<String, dynamic>()))
+        .toList();
+    return GroupModel(
+      id: id,
+      ownerId: (map['ownerId'] ?? '').toString(),
+      inviteCode: (map['inviteCode'] ?? '').toString(),
+      inviteExpiresAt: _parseDate(map['inviteExpiresAt']),
+      inviteRevoked: map['inviteRevoked'] == true,
+      name: (map['name'] ?? '').toString(),
+      theme: (map['theme'] ?? 'trip').toString(),
+      currency: (map['currency'] ?? 'INR').toString(),
+      memberUids: ((map['memberUids'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      members: raws.map(GroupMember.fromMap).toList(),
+      rawMembers: raws,
+      createdAt: _parseDate(map['createdAt']),
+      updatedAt: _parseDate(map['updatedAt']),
+    );
+  }
 }
 
 class DuplicatePair {
