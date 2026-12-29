@@ -21,7 +21,28 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_checkLinkNotice);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkLinkNotice());
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_checkLinkNotice);
+    super.dispose();
+  }
+
+  void _checkLinkNotice() {
+    final msg = widget.store.consumeLinkNotice();
+    if (msg != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
   Future<void> _quickScanQr() async {
+    final s = S(widget.store.lang);
     final scan = await PlatformIntent.scanQr();
     if (!mounted || scan.cancelled) return;
     if (scan.error != null) {
@@ -31,7 +52,7 @@ class _HomeShellState extends State<HomeShell> {
     final err = await widget.store.joinGroupByCode(scan.value ?? '');
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(err ?? 'Joined group!')),
+      SnackBar(content: Text(err ?? s.msgJoinedGroup)),
     );
     if (err == null) setState(() => _index = 0);
   }
@@ -70,7 +91,7 @@ class _HomeShellState extends State<HomeShell> {
               ),
             ),
           IconButton(
-            tooltip: 'Scan QR to join group',
+            tooltip: s.scanQrCode,
             icon: const Icon(Icons.qr_code_scanner_rounded, size: 21, color: SplitNowColors.mint),
             onPressed: _quickScanQr,
           ),

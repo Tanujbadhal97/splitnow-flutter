@@ -151,14 +151,22 @@ class _AccountTabState extends State<AccountTab> {
                                   return;
                                 }
                                 setState(() => _savingPhone = true);
-                                final err = await widget.store.updateUserPrivate({'phone': digits});
+                                String? err;
+                                try {
+                                  err = await widget.store.updateUserPrivate({'phone': digits});
+                                } catch (e) {
+                                  err = friendlyErrorMessage(e, hi: widget.store.isHi);
+                                } finally {
+                                  if (mounted) {
+                                    setState(() {
+                                      _savingPhone = false;
+                                      if (err == null) _editingPhone = false;
+                                    });
+                                  }
+                                }
                                 if (!mounted) return;
-                                setState(() {
-                                  _savingPhone = false;
-                                  if (err == null) _editingPhone = false;
-                                });
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(err ?? 'Phone saved and synced!')),
+                                  SnackBar(content: Text(err ?? s.msgPhoneSaved)),
                                 );
                               },
                         child: Text(s.save),
@@ -229,14 +237,22 @@ class _AccountTabState extends State<AccountTab> {
                                   return;
                                 }
                                 setState(() => _savingUpi = true);
-                                final err = await widget.store.updateUserPrivate({'upiId': val});
+                                String? err;
+                                try {
+                                  err = await widget.store.updateUserPrivate({'upiId': val});
+                                } catch (e) {
+                                  err = friendlyErrorMessage(e, hi: widget.store.isHi);
+                                } finally {
+                                  if (mounted) {
+                                    setState(() {
+                                      _savingUpi = false;
+                                      if (err == null) _editingUpi = false;
+                                    });
+                                  }
+                                }
                                 if (!mounted) return;
-                                setState(() {
-                                  _savingUpi = false;
-                                  if (err == null) _editingUpi = false;
-                                });
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(err ?? 'UPI ID saved and synced!')),
+                                  SnackBar(content: Text(err ?? s.msgUpiSaved)),
                                 );
                               },
                         child: Text(s.save),
@@ -283,13 +299,13 @@ class _AccountTabState extends State<AccountTab> {
                     }
                   }
                   Clipboard.setData(ClipboardData(text: lines.join('\n')));
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Summary copied')));
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.msgSummaryCopied)));
                 },
               ),
               const Divider(),
               ListTile(
                 leading: const Icon(Icons.download_rounded, color: SplitNowColors.amber),
-                title: const Text('Export JSON backup'),
+                title: Text(s.exportJson),
                 onTap: () {
                   final payload = {
                     'name': widget.store.displayName,
@@ -337,7 +353,7 @@ class _AccountTabState extends State<AccountTab> {
                 const SizedBox(height: 8),
                 TextField(
                   controller: _deleteCtrl,
-                  decoration: const InputDecoration(hintText: 'Type DELETE to confirm'),
+                  decoration: InputDecoration(hintText: s.typeDeleteHint),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton(
@@ -349,7 +365,7 @@ class _AccountTabState extends State<AccountTab> {
                   onPressed: () async {
                     if (_deleteCtrl.text.trim().toUpperCase() != 'DELETE') {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Type DELETE to confirm.')),
+                        SnackBar(content: Text(s.msgTypeDelete)),
                       );
                       return;
                     }
@@ -374,7 +390,7 @@ class _AccountTabState extends State<AccountTab> {
         const SizedBox(height: 16),
         const Center(
           child: Text(
-            'SplitNow v1.0.3 (build 4) · Synced with splitnow.cloud.run',
+            'SplitNow v1.1.0 (build 5) · Synced with splitnow.cloud.run',
             style: TextStyle(color: SplitNowColors.muted, fontSize: 11.5),
           ),
         ),

@@ -200,6 +200,52 @@ void main() {
     expect(dups.first.target.id, 'm1');
   });
 
+  test('JPY equal split allocates whole yen summing exactly to total', () {
+    final res = computeSplitsForMode('equal', 10000, ['a', 'b', 'c'], currency: 'JPY');
+    expect(res.valid, true);
+    expect(res.splits.length, 3);
+    expect(res.splits[0].amountPaise, 3400);
+    expect(res.splits[1].amountPaise, 3300);
+    expect(res.splits[2].amountPaise, 3300);
+    expect(res.splits.fold<int>(0, (s, x) => s + x.amountPaise), 10000);
+    expect(formatMoney(res.splits[0].amountPaise, 'JPY'), '¥34');
+    expect(formatMoney(res.splits[1].amountPaise, 'JPY'), '¥33');
+  });
+
+  test('formatSplitEachSummary shows single amount when equal and range when differing', () {
+    final eq = computeSplitsForMode('equal', 9000, ['a', 'b', 'c'], currency: 'INR');
+    expect(formatSplitEachSummary(eq.splits, 'INR'), '₹30 each');
+    expect(formatSplitEachSummary(eq.splits, 'INR', hi: true), '₹30 हर किसी का');
+
+    final inrDiff = computeSplitsForMode('equal', 10000, ['a', 'b', 'c'], currency: 'INR');
+    expect(formatSplitEachSummary(inrDiff.splits, 'INR'), '₹33.33–₹33.34 each');
+
+    final jpyDiff = computeSplitsForMode('equal', 10000, ['a', 'b', 'c'], currency: 'JPY');
+    expect(formatSplitEachSummary(jpyDiff.splits, 'JPY'), '¥33–¥34 each');
+    expect(formatSplitEachSummary(jpyDiff.splits, 'JPY', hi: true), '¥33–¥34 हर किसी का');
+  });
+
+  test('extractInviteCode extracts valid SplitNow code from URLs and raw strings', () {
+    expect(extractInviteCode('https://splitnow.cloud.run/?join=sn-abc123'), 'SN-ABC123');
+    expect(extractInviteCode('Join SN-ZZ9988AA now'), 'SN-ZZ9988AA');
+    expect(extractInviteCode('not a code'), '');
+  });
+
+  test('friendlyErrorMessage hides raw technical text for network, timeout, and permission errors', () {
+    final netEn = friendlyErrorMessage(StateError('SocketException: Failed host lookup'));
+    expect(netEn.contains('SocketException'), false);
+    expect(netEn.contains('internet'), true);
+
+    final netHi = friendlyErrorMessage('Network is unreachable', hi: true);
+    expect(netHi.contains('इंटरनेट'), true);
+
+    final toEn = friendlyErrorMessage('TimeoutException after 15s');
+    expect(toEn.contains('timed out'), true);
+
+    final permEn = friendlyErrorMessage('PERMISSION_DENIED: Missing or insufficient permissions');
+    expect(permEn.contains('Permission denied'), true);
+  });
+
   stdout.writeln('--- TOTAL: $passed passed, $failed failed ---');
   if (failed > 0) throw StateError('$failed test(s) failed');
 }

@@ -31,12 +31,19 @@ jobs:
         run: flutter --version
 
       - name: Refresh Android Gradle scaffold (preserving SplitNow custom files)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mkdir -p /tmp/splitnow_backup
           cp android/app/src/main/AndroidManifest.xml /tmp/splitnow_backup/AndroidManifest.xml
           cp android/app/src/main/kotlin/run/cloud/splitnow/MainActivity.kt /tmp/splitnow_backup/MainActivity.kt
           cp android/app/src/main/res/values/styles.xml /tmp/splitnow_backup/styles.xml
+          cp android/app/src/main/res/xml/data_extraction_rules.xml /tmp/splitnow_backup/data_extraction_rules.xml
           cp android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png /tmp/splitnow_backup/ic_launcher.png
+          cp android/app/proguard-rules.pro /tmp/splitnow_backup/proguard-rules.pro
 
           rm -rf /tmp/splitnow_skel
           flutter create --platforms=android --org run.cloud --project-name splitnow /tmp/splitnow_skel
@@ -46,23 +53,74 @@ jobs:
           cp /tmp/splitnow_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           mkdir -p android/app/src/main/kotlin/run/cloud/splitnow
           cp /tmp/splitnow_backup/MainActivity.kt android/app/src/main/kotlin/run/cloud/splitnow/MainActivity.kt
-          mkdir -p android/app/src/main/res/values
+          mkdir -p android/app/src/main/res/values android/app/src/main/res/xml
           cp /tmp/splitnow_backup/styles.xml android/app/src/main/res/values/styles.xml
-          # Ensure dark background color exists for styles.xml in values-night too
+          cp /tmp/splitnow_backup/data_extraction_rules.xml android/app/src/main/res/xml/data_extraction_rules.xml
           if [ -d android/app/src/main/res/values-night ]; then
             cp /tmp/splitnow_backup/styles.xml android/app/src/main/res/values-night/styles.xml
           fi
-          # Copy SplitNow icon to every launcher mipmap density
+          cp /tmp/splitnow_backup/proguard-rules.pro android/app/proguard-rules.pro
           for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             mkdir -p "android/app/src/main/res/$d"
             cp /tmp/splitnow_backup/ic_launcher.png "android/app/src/main/res/$d/ic_launcher.png"
           done
-          # Inject Google Play Services Code Scanner for zero-permission native QR scanning
-          if [ -f android/app/build.gradle.kts ]; then
-            printf '\ndependencies {\n    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")\n}\n' >> android/app/build.gradle.kts
-          elif [ -f android/app/build.gradle ]; then
-            printf "\ndependencies {\n    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'\n}\n" >> android/app/build.gradle
+
+          # Decode fixed release keystore from GitHub Actions secrets
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+              "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > android/key.properties
           fi
+
+          # Inject Play Services Code Scanner, ProGuard keep rules, disable R8 shrinking, and wire release signing
+          python3 - << 'PY'
+          import os
+          kts = 'android/app/build.gradle.kts'
+          groovy = 'android/app/build.gradle'
+          has_key = os.path.exists('android/key.properties')
+          if os.path.exists(kts):
+              s = open(kts).read()
+              if has_key:
+                  imports_block = 'import java.util.Properties\nimport java.io.FileInputStream\n\n'
+                  if 'java.util.Properties' not in s:
+                      s = imports_block + s
+                  s = s.replace(
+                      'buildTypes {',
+                      '''signingConfigs {
+                  create("release") {
+                      val keystoreProps = Properties()
+                      val keyPropsFile = rootProject.file("key.properties")
+                      if (keyPropsFile.exists()) {
+                          FileInputStream(keyPropsFile).use { keystoreProps.load(it) }
+                      }
+                      keyAlias = keystoreProps.getProperty("keyAlias")
+                      keyPassword = keystoreProps.getProperty("keyPassword")
+                      storeFile = file(keystoreProps.getProperty("storeFile") ?: "upload-keystore.jks")
+                      storePassword = keystoreProps.getProperty("storePassword")
+                  }
+              }
+
+              buildTypes {''',
+                      1
+                  )
+                  s = s.replace(
+                      'signingConfig = signingConfigs.getByName("debug")',
+                      'signingConfig = signingConfigs.getByName("release")\n            isMinifyEnabled = false\n            isShrinkResources = false\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+                  )
+              else:
+                  s = s.replace(
+                      'signingConfig = signingConfigs.getByName("debug")',
+                      'signingConfig = signingConfigs.getByName("debug")\n            isMinifyEnabled = false\n            isShrinkResources = false\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+                  )
+              s += '\ndependencies {\n    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")\n}\n'
+              open(kts, 'w').write(s)
+              print('Patched build.gradle.kts (signed=' + str(has_key) + ')')
+          elif os.path.exists(groovy):
+              s = open(groovy).read()
+              s += "\ndependencies {\n    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'\n}\n"
+              open(groovy, 'w').write(s)
+              print('Patched build.gradle')
+          PY
           rm -rf /tmp/splitnow_skel /tmp/splitnow_backup
 
       - name: Get packages
@@ -70,6 +128,9 @@ jobs:
 
       - name: Run Dart calculation unit tests
         run: dart run test/calc_test.dart
+
+      - name: Run Flutter widget tests
+        run: flutter test test/widget_test.dart
 
       - name: Analyze Flutter project
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
@@ -95,10 +156,8 @@ jobs:
           tag_name: latest
           name: SplitNow Android APK (Latest)
           body: |
-            Direct installable Android APK for **SplitNow** (connected to https://splitnow.cloud.run).
+            Direct installable Android APK for **SplitNow** (signed with permanent release key, synced with https://splitnow.cloud.run).
 
-            1. Download **SplitNow.apk** below on your Android phone.
-            2. Tap the file and allow **"Install from unknown apps"** if prompted.
-            3. Sign in with your **+91 mobile number & password** (same account as the web app).
+            > **Upgrading from v1.0.3 or earlier?** Because this build introduces the permanent release signing key (so all future updates install smoothly in place and App Links verify automatically), uninstall the old APK once before installing this release.
           files: SplitNow.apk
           make_latest: 'true'

@@ -10,6 +10,22 @@ class QrScanResult {
 class PlatformIntent {
   static const MethodChannel _channel = MethodChannel('run.cloud.splitnow/intent');
 
+  static void setLinkListener(void Function(String link) onLink) {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onLink' && call.arguments is String) {
+        onLink(call.arguments as String);
+      }
+    });
+  }
+
+  static Future<String?> getInitialLink() async {
+    try {
+      return await _channel.invokeMethod<String?>('getInitialLink');
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<bool> openUrl(String url) async {
     try {
       final res = await _channel.invokeMethod<bool>('openUrl', {'url': url});
@@ -40,11 +56,34 @@ class PlatformIntent {
     }
   }
 
+  static Future<bool> secureWrite(String value) async {
+    try {
+      return await _channel.invokeMethod<bool>('secureWrite', {'value': value}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String?> secureRead() async {
+    try {
+      return await _channel.invokeMethod<String?>('secureRead');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> secureDelete() async {
+    try {
+      return await _channel.invokeMethod<bool>('secureDelete') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<QrScanResult> scanQr() async {
     try {
       final val = await _channel.invokeMethod<String?>('scanQr');
-      if (val == null) return const QrScanResult(cancelled: true);
-      if (val.trim().isEmpty) return const QrScanResult(cancelled: true);
+      if (val == null || val.trim().isEmpty) return const QrScanResult(cancelled: true);
       return QrScanResult(value: val.trim());
     } on PlatformException catch (e) {
       return QrScanResult(error: e.message ?? 'QR scanner unavailable. Paste invite code or link.');

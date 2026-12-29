@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../calc/split_calc.dart';
@@ -8,22 +10,34 @@ import '../theme/splitnow_theme.dart';
 
 /// Shared Add / Edit Expense modal bottom sheet used from GroupDetailScreen,
 /// ActivityTab, and the global HomeShell "+ Add expense" button.
-/// Uses an inline error banner inside the sheet (never hidden SnackBars!).
+/// Guarantees:
+/// - Inline alert banner inside the sheet (never hidden SnackBars).
+/// - Currency-aware JPY whole-unit splits and accurate "each" range text.
+/// - Reuses one pendingExpenseId across retries to prevent duplicates after timeouts.
+/// - Always clears spinner in try/finally (never stuck offline).
+/// - Confirmation dialog before deleting an expense.
 Future<void> openSplitNowExpenseSheet(
   BuildContext context, {
   required SplitNowStore store,
   GroupModel? initialGroup,
   ExpenseItem? existing,
 }) async {
+  final s = S(store.lang);
   if (store.groups.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Create or join a group first.')),
+      SnackBar(content: Text(s.noGroupsBody)),
     );
     return;
   }
 
   GroupModel selectedGroup = initialGroup ?? store.groups.first;
-  final s = S(store.lang);
+  final rng = Random.secure();
+  final pendingExpenseId = existing?.id ??
+      'ex_${List.generate(18, (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[rng.nextInt(36)]).join()}';
+  final reqId = existing?.clientRequestId.isNotEmpty == true
+      ? existing!.clientRequestId
+      : 'req_$pendingExpenseId';
+
   final titleCtrl = TextEditingController(text: existing?.title ?? '');
   final amtCtrl = TextEditingController(
     text: existing != null ? formatPlainAmount(existing.amountPaise, selectedGroup.currency) : '',
@@ -78,7 +92,6 @@ Future<void> openSplitNowExpenseSheet(
   }
 
   syncForGroup(selectedGroup, keepExisting: existing != null);
-  final reqId = 'req_${DateTime.now().microsecondsSinceEpoch}';
   bool saving = false;
   String inlineError = '';
 
@@ -99,6 +112,7 @@ Future<void> openSplitNowExpenseSheet(
           currentPaise,
           selectedIds,
           customValues: mapVals,
+          currency: g.currency,
         );
         final previewMap = {for (final sp in preview.splits) sp.memberId: sp.amountPaise};
 
@@ -150,7 +164,7 @@ Future<void> openSplitNowExpenseSheet(
                                 content: SizedBox(
                                   width: 320,
                                   child: hist.isEmpty
-                                      ? const Text('No history entries yet.')
+                                      ? Text(s.noActivity)
                                       : SingleChildScrollView(
                                           child: Column(
                                             mainAxisSize: MainAxisSize.min,
@@ -180,7 +194,7 @@ Future<void> openSplitNowExpenseSheet(
                           label: Text(s.history),
                         ),
                       IconButton(
-                        tooltip: 'Close',
+                        tooltip: s.cancel,
                         icon: const Icon(Icons.close_rounded, color: SplitNowColors.muted),
                         onPressed: () => Navigator.pop(ctx),
                       ),
@@ -193,7 +207,7 @@ Future<void> openSplitNowExpenseSheet(
                 DropdownButtonFormField<String>(
                   initialValue: selectedGroup.id,
                   dropdownColor: SplitNowColors.surface2,
-                  decoration: const InputDecoration(labelText: 'Group'),
+                  decoration: InputDecoration(labelText: s.groupLabel),
                   items: store.groups
                       .map((grp) => DropdownMenuItem(
                             value: grp.id,
@@ -239,6 +253,23 @@ Future<void> openSplitNowExpenseSheet(
                           minimumSize: const Size(110, 34),
                         ),
                         onPressed: () async {
+                          final ok = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dCtx) => AlertDialog(
+                              backgroundColor: SplitNowColors.surface,
+                              title: Text(s.confirmMergeTitle),
+                              content: Text(s.confirmMergeBody(dups.first.source.name, dups.first.target.name)),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(dCtx, false), child: Text(s.cancel)),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(minimumSize: const Size(90, 38)),
+                                  onPressed: () => Navigator.pop(dCtx, true),
+                                  child: Text(s.mergeNow),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok != true || !ctx.mounted) return;
                           final err = await store.mergeMember(
                             groupId: g.id,
                             sourceId: dups.first.source.id,
@@ -250,7 +281,7 @@ Future<void> openSplitNowExpenseSheet(
                           } else {
                             Navigator.pop(ctx);
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Merged! Re-open expense to verify splits.')),
+                              SnackBar(content: Text(s.msgMerged)),
                             );
                           }
                         },
@@ -269,7 +300,7 @@ Future<void> openSplitNowExpenseSheet(
                 },
                 decoration: InputDecoration(
                   labelText: s.title,
-                  hintText: 'e.g. Hotel, Dinner, Petrol',
+                  hintText: s.hi ? 'जैसे होटल, खाना, पेट्रोल' : 'e.g. Hotel, Dinner, Petrol',
                 ),
               ),
               const SizedBox(height: 10),
@@ -320,11 +351,11 @@ Future<void> openSplitNowExpenseSheet(
               DropdownButtonFormField<String>(
                 initialValue: category,
                 dropdownColor: SplitNowColors.surface2,
-                decoration: const InputDecoration(labelText: 'Category'),
+                decoration: InputDecoration(labelText: s.categoryLabel),
                 items: kCategories
                     .map((c) => DropdownMenuItem(
                           value: c.id,
-                          child: Text('${c.icon} ${store.lang == 'hi' ? c.hi : c.en}'),
+                          child: Text('${c.icon} ${s.hi ? c.hi : c.en}'),
                         ))
                     .toList(),
                 onChanged: (v) => setModalState(() => category = v ?? 'food'),
@@ -340,7 +371,7 @@ Future<void> openSplitNowExpenseSheet(
                         multiPayer = !multiPayer;
                         inlineError = '';
                       }),
-                      child: Text(multiPayer ? 'Single payer' : 'Multiple payers'),
+                      child: Text(multiPayer ? s.singlePayer : s.multiPayer),
                     ),
                 ],
               ),
@@ -389,12 +420,16 @@ Future<void> openSplitNowExpenseSheet(
                   if (currentPaise > 0)
                     Text(
                       preview.valid
-                          ? (splitMode == 'equal' && selectedIds.isNotEmpty
-                              ? '${formatMoney(currentPaise ~/ selectedIds.length, g.currency)} each'
-                              : '✓ Balanced')
+                          ? (splitMode == 'equal'
+                              ? formatSplitEachSummary(preview.splits, g.currency, hi: s.hi)
+                              : s.balanced)
                           : (preview.reason == 'exact_mismatch'
-                              ? 'Diff: ${formatMoney(preview.diffPaise, g.currency)}'
-                              : (preview.reason == 'percent_mismatch' ? 'Must total 100%' : 'Check splits')),
+                              ? (s.hi
+                                  ? 'अंतर: ${formatMoney(preview.diffPaise, g.currency)}'
+                                  : 'Diff: ${formatMoney(preview.diffPaise, g.currency)}')
+                              : (preview.reason == 'percent_mismatch'
+                                  ? (s.hi ? 'कुल 100% होना चाहिए' : 'Must total 100%')
+                                  : (s.hi ? 'शेयर जांचें' : 'Check splits'))),
                       style: TextStyle(
                         color: preview.valid ? SplitNowColors.mint : SplitNowColors.amber,
                         fontSize: 12,
@@ -404,7 +439,6 @@ Future<void> openSplitNowExpenseSheet(
                 ],
               ),
               const SizedBox(height: 8),
-              // Single-row crisp 4-segment bar matching the web app
               Container(
                 padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
@@ -521,11 +555,11 @@ Future<void> openSplitNowExpenseSheet(
                         final title = titleCtrl.text.trim();
                         final paise = toPaise(amtCtrl.text);
                         if (title.isEmpty) {
-                          setModalState(() => inlineError = 'Please enter a title for the expense.');
+                          setModalState(() => inlineError = s.msgNeedTitle);
                           return;
                         }
                         if (paise <= 0) {
-                          setModalState(() => inlineError = 'Please enter an amount greater than 0.');
+                          setModalState(() => inlineError = s.msgNeedAmount);
                           return;
                         }
                         final payers = <ExpensePayer>[];
@@ -544,49 +578,65 @@ Future<void> openSplitNowExpenseSheet(
                             }
                           }
                           if (sumP != paise || payers.isEmpty) {
-                            setModalState(() => inlineError =
-                                'Payer amounts (${formatMoney(sumP, g.currency)}) must equal total (${formatMoney(paise, g.currency)}).');
+                            setModalState(() => inlineError = s.hi
+                                ? 'भुगतान का कुल (${formatMoney(sumP, g.currency)}) रकम (${formatMoney(paise, g.currency)}) के बराबर होना चाहिए।'
+                                : 'Payer amounts (${formatMoney(sumP, g.currency)}) must equal total (${formatMoney(paise, g.currency)}).');
                             return;
                           }
                         }
                         final vals = {
                           for (final id in selectedIds) id: customCtrls[id]?.text ?? '',
                         };
-                        final res = computeSplitsForMode(splitMode, paise, selectedIds, customValues: vals);
+                        final res = computeSplitsForMode(
+                          splitMode,
+                          paise,
+                          selectedIds,
+                          customValues: vals,
+                          currency: g.currency,
+                        );
                         if (!res.valid) {
                           setModalState(() => inlineError = res.reason == 'exact_mismatch'
-                              ? 'Exact splits differ by ${formatMoney(res.diffPaise, g.currency)}.'
+                              ? (s.hi
+                                  ? 'सटीक बंटवारा ${formatMoney(res.diffPaise, g.currency)} से अलग है।'
+                                  : 'Exact splits differ by ${formatMoney(res.diffPaise, g.currency)}.')
                               : (res.reason == 'percent_mismatch'
-                                  ? 'Percentages must total exactly 100%.'
-                                  : 'Please check split values.'));
+                                  ? (s.hi ? 'प्रतिशत का कुल ठीक 100% होना चाहिए।' : 'Percentages must total exactly 100%.')
+                                  : (s.hi ? 'कृपया बंटवारे की संख्या जांचें।' : 'Please check split values.')));
                           return;
                         }
                         setModalState(() {
                           saving = true;
                           inlineError = '';
                         });
-                        final err = await store.saveExpense(
-                          group: g,
-                          existing: existing,
-                          title: title,
-                          amountPaise: paise,
-                          category: category,
-                          date: dateStr,
-                          note: noteCtrl.text,
-                          payers: payers,
-                          splitMode: splitMode,
-                          splits: res.splits,
-                          clientRequestId: reqId,
-                        );
+                        String? err;
+                        try {
+                          err = await store.saveExpense(
+                            group: g,
+                            existing: existing,
+                            pendingExpenseId: pendingExpenseId,
+                            title: title,
+                            amountPaise: paise,
+                            category: category,
+                            date: dateStr,
+                            note: noteCtrl.text,
+                            payers: payers,
+                            splitMode: splitMode,
+                            splits: res.splits,
+                            clientRequestId: reqId,
+                          );
+                        } catch (e) {
+                          err = friendlyErrorMessage(e, hi: s.hi);
+                        } finally {
+                          if (ctx.mounted) setModalState(() => saving = false);
+                        }
                         if (!ctx.mounted) return;
-                        setModalState(() => saving = false);
                         if (err != null) {
-                          setModalState(() => inlineError = err);
+                          setModalState(() => inlineError = err!);
                         } else {
                           Navigator.pop(ctx);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text(existing == null ? 'Expense added!' : 'Expense updated!'),
+                              content: Text(existing == null ? s.msgExpenseAdded : s.msgExpenseUpdated),
                             ),
                           );
                         }
@@ -607,23 +657,51 @@ Future<void> openSplitNowExpenseSheet(
                     side: const BorderSide(color: SplitNowColors.danger),
                     minimumSize: const Size.fromHeight(44),
                   ),
-                  onPressed: () async {
-                    setModalState(() {
-                      saving = true;
-                      inlineError = '';
-                    });
-                    final err = await store.deleteExpense(g, existing);
-                    if (!ctx.mounted) return;
-                    setModalState(() => saving = false);
-                    if (err != null) {
-                      setModalState(() => inlineError = err);
-                    } else {
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Expense deleted.')),
-                      );
-                    }
-                  },
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final confirmed = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dCtx) => AlertDialog(
+                              backgroundColor: SplitNowColors.surface,
+                              title: Text(s.confirmDeleteExpenseTitle),
+                              content: Text(s.confirmDeleteExpenseBody(existing.title)),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(dCtx, false), child: Text(s.cancel)),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: SplitNowColors.danger,
+                                    minimumSize: const Size(92, 40),
+                                  ),
+                                  onPressed: () => Navigator.pop(dCtx, true),
+                                  child: Text(s.delete),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirmed != true || !ctx.mounted) return;
+                          setModalState(() {
+                            saving = true;
+                            inlineError = '';
+                          });
+                          String? err;
+                          try {
+                            err = await store.deleteExpense(g, existing);
+                          } catch (e) {
+                            err = friendlyErrorMessage(e, hi: s.hi);
+                          } finally {
+                            if (ctx.mounted) setModalState(() => saving = false);
+                          }
+                          if (!ctx.mounted) return;
+                          if (err != null) {
+                            setModalState(() => inlineError = err!);
+                          } else {
+                            Navigator.pop(ctx);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(s.msgExpenseDeleted)),
+                            );
+                          }
+                        },
                   icon: const Icon(Icons.delete_outline_rounded, size: 18),
                   label: Text(s.delete),
                 ),

@@ -69,7 +69,7 @@ class FriendsTab extends StatelessWidget {
           final subtitleParts = <String>[
             if (f.phone.length == 10) formatPhone(f.phone),
             if (f.email.isNotEmpty) f.email,
-            '${f.groupCount} ${f.groupCount == 1 ? 'group' : 'groups'}',
+            s.groupsCount(f.groupCount),
           ];
           final primaryEntry = f.netByCurrency.entries.first;
           return Card(
@@ -125,9 +125,9 @@ class FriendsTab extends StatelessWidget {
                               : 'https://wa.me/?text=${Uri.encodeQueryComponent(msg)}';
                           PlatformIntent.openUrl(url);
                         },
-                        child: const Text(
-                          'WhatsApp',
-                          style: TextStyle(
+                        child: Text(
+                          s.whatsapp,
+                          style: const TextStyle(
                             color: SplitNowColors.mint,
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,

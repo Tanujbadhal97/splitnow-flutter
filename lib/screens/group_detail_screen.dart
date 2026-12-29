@@ -31,7 +31,7 @@ class GroupDetailScreen extends StatelessWidget {
         if (group == null) {
           return Scaffold(
             appBar: AppBar(title: const Text('SplitNow')),
-            body: const Center(child: Text('Group not found or deleted.')),
+            body: Center(child: Text(s.groupNotFound)),
           );
         }
         final g = group;
@@ -53,7 +53,7 @@ class GroupDetailScreen extends StatelessWidget {
             title: Text(g.name, overflow: TextOverflow.ellipsis),
             actions: [
               IconButton(
-                tooltip: 'Share summary',
+                tooltip: s.shareSummary,
                 icon: const Icon(Icons.share_rounded, size: 20),
                 onPressed: () => _shareGroupSummary(g, stats),
               ),
@@ -82,26 +82,19 @@ class GroupDetailScreen extends StatelessWidget {
             backgroundColor: SplitNowColors.surface,
             onRefresh: store.loadAllData,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 130),
               children: [
                 if (dups.isNotEmpty) ...[
                   _DuplicateBanner(
                     pair: dups.first,
                     s: s,
-                    onMerge: () async {
-                      final err = await store.mergeMember(
-                        groupId: g.id,
-                        sourceId: dups.first.source.id,
-                        targetId: dups.first.target.id,
-                      );
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(err ?? 'Merged and fixed equal splits!'),
-                          ),
-                        );
-                      }
-                    },
+                    onMerge: () => _confirmMergeMembers(
+                      context,
+                      g,
+                      dups.first.source,
+                      dups.first.target,
+                      successMsg: s.msgMerged,
+                    ),
                   ),
                   const SizedBox(height: 12),
                 ],
@@ -128,7 +121,7 @@ class GroupDetailScreen extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: _MetricCard(
-                        label: 'Avg / person',
+                        label: s.avgPerPerson,
                         value: formatMoney(stats.avgPaise, g.currency),
                         color: SplitNowColors.primaryLight,
                       ),
@@ -161,11 +154,11 @@ class GroupDetailScreen extends StatelessWidget {
                                           style: const TextStyle(color: SplitNowColors.muted, fontSize: 12)),
                                       const SizedBox(width: 6),
                                       if (g.inviteRevoked)
-                                        const Text('REVOKED',
-                                            style: TextStyle(color: SplitNowColors.danger, fontSize: 10.5, fontWeight: FontWeight.w800))
+                                        Text(s.revokedBadge,
+                                            style: const TextStyle(color: SplitNowColors.danger, fontSize: 10.5, fontWeight: FontWeight.w800))
                                       else if (isExpired)
-                                        const Text('EXPIRED',
-                                            style: TextStyle(color: SplitNowColors.amber, fontSize: 10.5, fontWeight: FontWeight.w800)),
+                                        Text(s.expiredBadge,
+                                            style: const TextStyle(color: SplitNowColors.amber, fontSize: 10.5, fontWeight: FontWeight.w800)),
                                     ],
                                   ),
                                   const SizedBox(height: 3),
@@ -176,7 +169,7 @@ class GroupDetailScreen extends StatelessWidget {
                                   if (g.inviteExpiresAt != null && !g.inviteRevoked) ...[
                                     const SizedBox(height: 2),
                                     Text(
-                                      'Valid till ${g.inviteExpiresAt!.toLocal().toIso8601String().substring(0, 10)}',
+                                      s.validTill(g.inviteExpiresAt!.toLocal().toIso8601String().substring(0, 10)),
                                       style: const TextStyle(color: SplitNowColors.muted, fontSize: 11),
                                     ),
                                   ],
@@ -191,13 +184,13 @@ class GroupDetailScreen extends StatelessWidget {
                                         onTap: () {
                                           Clipboard.setData(ClipboardData(text: g.inviteCode));
                                           ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(content: Text('Invite code copied')),
+                                            SnackBar(content: Text(s.msgInviteCopied)),
                                           );
                                         },
                                       ),
                                       _MiniBtn(
                                         icon: Icons.share_rounded,
-                                        label: 'WhatsApp',
+                                        label: s.whatsapp,
                                         color: SplitNowColors.mint,
                                         onTap: () {
                                           final msg =
@@ -221,10 +214,15 @@ class GroupDetailScreen extends StatelessWidget {
                               Expanded(
                                 child: OutlinedButton(
                                   onPressed: () async {
-                                    final err = await store.rotateInvite(g.id, action: 'rotate');
+                                    String? err;
+                                    try {
+                                      err = await store.rotateInvite(g.id, action: 'rotate');
+                                    } catch (e) {
+                                      err = friendlyErrorMessage(e, hi: store.isHi);
+                                    }
                                     if (context.mounted) {
                                       ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text(err ?? 'New invite code created!')),
+                                        SnackBar(content: Text(err ?? s.msgCodeRotated)),
                                       );
                                     }
                                   },
@@ -234,14 +232,7 @@ class GroupDetailScreen extends StatelessWidget {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: OutlinedButton(
-                                  onPressed: () async {
-                                    final err = await store.rotateInvite(g.id, action: 'revoke');
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text(err ?? 'Invite link revoked.')),
-                                      );
-                                    }
-                                  },
+                                  onPressed: () => _confirmRevokeInvite(context, g),
                                   child: Text(s.revokeInvite),
                                 ),
                               ),
@@ -325,7 +316,7 @@ class GroupDetailScreen extends StatelessWidget {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        m.uid == store.uid ? '${m.name} (You)' : m.name,
+                                        m.uid == store.uid ? '${m.name} (${s.youLabel})' : m.name,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontWeight: FontWeight.w700),
@@ -341,7 +332,10 @@ class GroupDetailScreen extends StatelessWidget {
                                           style: const TextStyle(color: SplitNowColors.muted, fontSize: 11.5),
                                         ),
                                       Text(
-                                        'Paid ${formatMoney(paid, g.currency)} · Share ${formatMoney(share, g.currency)}',
+                                        s.paidShareLine(
+                                          formatMoney(paid, g.currency),
+                                          formatMoney(share, g.currency),
+                                        ),
                                         style: const TextStyle(color: SplitNowColors.muted, fontSize: 11),
                                       ),
                                     ],
@@ -373,26 +367,21 @@ class GroupDetailScreen extends StatelessWidget {
                                           side: const BorderSide(color: SplitNowColors.amber),
                                           minimumSize: const Size(0, 32),
                                         ),
-                                        onPressed: () async {
-                                          final err = await store.mergeMember(
-                                            groupId: g.id,
-                                            sourceId: m.id,
-                                            targetId: self.id,
-                                          );
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              SnackBar(content: Text(err ?? 'Merged into your account!')),
-                                            );
-                                          }
-                                        },
-                                        child: Text('This is me — Merge with ${self.name}'),
+                                        onPressed: () => _confirmMergeMembers(
+                                          context,
+                                          g,
+                                          m,
+                                          self,
+                                          successMsg: s.msgMergedSelf,
+                                        ),
+                                        child: Text(s.thisIsMeMerge(self.name)),
                                       );
                                     }),
                                   if (canMergeOwner)
                                     OutlinedButton(
                                       style: OutlinedButton.styleFrom(minimumSize: const Size(0, 32)),
                                       onPressed: () => _openMergePicker(context, g, m),
-                                      child: const Text('Merge into…'),
+                                      child: Text(s.mergeInto),
                                     ),
                                   if (canRemove)
                                     OutlinedButton(
@@ -400,8 +389,8 @@ class GroupDetailScreen extends StatelessWidget {
                                         foregroundColor: SplitNowColors.danger,
                                         minimumSize: const Size(0, 32),
                                       ),
-                                      onPressed: () => store.removeMember(groupId: g.id, memberId: m.id),
-                                      child: const Text('Remove'),
+                                      onPressed: () => _confirmRemoveMember(context, g, m),
+                                      child: Text(s.remove),
                                     ),
                                 ],
                               ),
@@ -439,7 +428,7 @@ class GroupDetailScreen extends StatelessWidget {
                       ),
                       title: Text(exp.title, style: const TextStyle(fontWeight: FontWeight.w700)),
                       subtitle: Text(
-                        '${exp.payers.length > 1 ? '${exp.payers.length} payers' : 'Paid by ${exp.payers.isNotEmpty ? g.memberById(exp.payers.first.memberId).name : 'Member'}'} · ${exp.date} · v${exp.version}',
+                        '${exp.payers.length > 1 ? s.payersCount(exp.payers.length) : s.paidByText(exp.payers.isNotEmpty ? g.memberById(exp.payers.first.memberId).name : 'Member')} · ${exp.date} · v${exp.version}',
                         style: const TextStyle(color: SplitNowColors.muted, fontSize: 12),
                       ),
                       trailing: Text(
@@ -506,32 +495,149 @@ class GroupDetailScreen extends StatelessWidget {
     PlatformIntent.shareText(lines.join('\n'), subject: '${g.name} summary');
   }
 
+  void _confirmMergeMembers(
+    BuildContext context,
+    GroupModel g,
+    GroupMember src,
+    GroupMember tgt, {
+    required String successMsg,
+  }) {
+    final s = S(store.lang);
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: SplitNowColors.surface,
+        title: Text(s.confirmMergeTitle),
+        content: Text(s.confirmMergeBody(src.name, tgt.name)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: Text(s.cancel)),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: SplitNowColors.amber,
+              foregroundColor: const Color(0xFF1F120A),
+              minimumSize: const Size(100, 40),
+            ),
+            onPressed: () async {
+              Navigator.pop(dCtx);
+              String? err;
+              try {
+                err = await store.mergeMember(
+                  groupId: g.id,
+                  sourceId: src.id,
+                  targetId: tgt.id,
+                );
+              } catch (e) {
+                err = friendlyErrorMessage(e, hi: store.isHi);
+              }
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(err ?? successMsg)),
+                );
+              }
+            },
+            child: Text(s.mergeNow),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmRevokeInvite(BuildContext context, GroupModel g) {
+    final s = S(store.lang);
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: SplitNowColors.surface,
+        title: Text(s.confirmRevokeTitle),
+        content: Text(s.confirmRevokeBody),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: Text(s.cancel)),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: SplitNowColors.danger,
+              minimumSize: const Size(100, 40),
+            ),
+            onPressed: () async {
+              Navigator.pop(dCtx);
+              String? err;
+              try {
+                err = await store.rotateInvite(g.id, action: 'revoke');
+              } catch (e) {
+                err = friendlyErrorMessage(e, hi: store.isHi);
+              }
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(err ?? s.msgCodeRevoked)),
+                );
+              }
+            },
+            child: Text(s.revokeInvite),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmRemoveMember(BuildContext context, GroupModel g, GroupMember m) {
+    final s = S(store.lang);
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: SplitNowColors.surface,
+        title: Text(s.confirmRemoveMemberTitle),
+        content: Text(s.confirmRemoveMemberBody(m.name)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: Text(s.cancel)),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: SplitNowColors.danger,
+              minimumSize: const Size(100, 40),
+            ),
+            onPressed: () async {
+              Navigator.pop(dCtx);
+              String? err;
+              try {
+                err = await store.removeMember(groupId: g.id, memberId: m.id);
+              } catch (e) {
+                err = friendlyErrorMessage(e, hi: store.isHi);
+              }
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(err ?? s.msgRemoved)),
+                );
+              }
+            },
+            child: Text(s.remove),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openMergePicker(BuildContext context, GroupModel g, GroupMember src) async {
+    final s = S(store.lang);
     final targets = g.members.where((m) => m.id != src.id).toList();
     if (targets.isEmpty) return;
     showDialog<void>(
       context: context,
       builder: (dCtx) => SimpleDialog(
         backgroundColor: SplitNowColors.surface,
-        title: Text('Merge "${src.name}" into…', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        title: Text(s.mergePickerTitle(src.name), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
         children: targets
             .map((t) => SimpleDialogOption(
-                  onPressed: () async {
+                  onPressed: () {
                     Navigator.pop(dCtx);
-                    final err = await store.mergeMember(
-                      groupId: g.id,
-                      sourceId: src.id,
-                      targetId: t.id,
+                    _confirmMergeMembers(
+                      context,
+                      g,
+                      src,
+                      t,
+                      successMsg: s.msgMergedInto(src.name, t.name),
                     );
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(err ?? 'Merged "${src.name}" into "${t.name}"!')),
-                      );
-                    }
                   },
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Text(t.uid == store.uid ? '${t.name} (You)' : t.name),
+                    child: Text(t.uid == store.uid ? '${t.name} (${s.youLabel})' : t.name),
                   ),
                 ))
             .toList(),
@@ -547,7 +653,11 @@ class GroupDetailScreen extends StatelessWidget {
         backgroundColor: SplitNowColors.surface,
         title: Text('${s.undo}?'),
         content: Text(
-          'Undo ${formatMoney(st.amountPaise, g.currency)} from ${g.memberById(st.fromId).name} to ${g.memberById(st.toId).name}?',
+          s.confirmUndoBody(
+            formatMoney(st.amountPaise, g.currency),
+            g.memberById(st.fromId).name,
+            g.memberById(st.toId).name,
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dCtx), child: Text(s.cancel)),
@@ -555,7 +665,12 @@ class GroupDetailScreen extends StatelessWidget {
             style: ElevatedButton.styleFrom(minimumSize: const Size(90, 40)),
             onPressed: () async {
               Navigator.pop(dCtx);
-              final err = await store.undoSettlement(g, st.id);
+              String? err;
+              try {
+                err = await store.undoSettlement(g, st.id);
+              } catch (e) {
+                err = friendlyErrorMessage(e, hi: store.isHi);
+              }
               if (err != null && context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
               }
@@ -568,6 +683,7 @@ class GroupDetailScreen extends StatelessWidget {
   }
 
   Future<void> _openUpi(BuildContext context, GroupModel g, TransferItem tr) async {
+    final s = S(store.lang);
     final payee = g.memberById(tr.toId);
     final url = buildUpiPayUrl(
       upiId: payee.upiId,
@@ -578,7 +694,7 @@ class GroupDetailScreen extends StatelessWidget {
     );
     if (url.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${payee.name} has not saved a UPI ID yet (or currency is not INR).')),
+        SnackBar(content: Text(s.msgNoUpi(payee.name))),
       );
       return;
     }
@@ -586,7 +702,7 @@ class GroupDetailScreen extends StatelessWidget {
     if (!ok && context.mounted) {
       Clipboard.setData(ClipboardData(text: url));
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('UPI link copied to clipboard.')),
+        SnackBar(content: Text(s.msgUpiCopied)),
       );
     }
   }
@@ -639,50 +755,91 @@ class GroupDetailScreen extends StatelessWidget {
     final amtCtrl = TextEditingController(text: formatPlainAmount(tr.amountPaise, g.currency));
     final noteCtrl = TextEditingController();
     final today = DateTime.now().toIso8601String().substring(0, 10);
+    bool saving = false;
+    String inlineError = '';
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: SplitNowColors.surface,
-        title: Text(
-          '${g.memberById(tr.fromId).name} → ${g.memberById(tr.toId).name}',
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: amtCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(labelText: s.amount),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: SplitNowColors.surface,
+          title: Text(
+            '${g.memberById(tr.fromId).name} → ${g.memberById(tr.toId).name}',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: amtCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) {
+                  if (inlineError.isNotEmpty) setDialogState(() => inlineError = '');
+                },
+                decoration: InputDecoration(labelText: s.amount),
+              ),
+              const SizedBox(height: 10),
+              TextField(controller: noteCtrl, decoration: InputDecoration(labelText: s.note)),
+              if (inlineError.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  inlineError,
+                  style: const TextStyle(color: SplitNowColors.amber, fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: Text(s.cancel)),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(minimumSize: const Size(110, 42)),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final paise = toPaise(amtCtrl.text);
+                      if (paise <= 0) {
+                        setDialogState(() => inlineError = s.msgEnterValidAmount);
+                        return;
+                      }
+                      setDialogState(() {
+                        saving = true;
+                        inlineError = '';
+                      });
+                      try {
+                        final err = await store.recordSettlement(
+                          group: g,
+                          fromId: tr.fromId,
+                          toId: tr.toId,
+                          amountPaise: paise,
+                          date: today,
+                          note: noteCtrl.text,
+                        );
+                        if (!ctx.mounted) return;
+                        if (err != null) {
+                          setDialogState(() => inlineError = err);
+                        } else {
+                          Navigator.pop(ctx);
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setDialogState(() => inlineError = friendlyErrorMessage(e, hi: store.isHi));
+                        }
+                      } finally {
+                        if (ctx.mounted) {
+                          setDialogState(() => saving = false);
+                        }
+                      }
+                    },
+              child: saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : Text(s.save),
             ),
-            const SizedBox(height: 10),
-            TextField(controller: noteCtrl, decoration: InputDecoration(labelText: s.note)),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(minimumSize: const Size(110, 42)),
-            onPressed: () async {
-              final paise = toPaise(amtCtrl.text);
-              if (paise <= 0) return;
-              final err = await store.recordSettlement(
-                group: g,
-                fromId: tr.fromId,
-                toId: tr.toId,
-                amountPaise: paise,
-                date: today,
-                note: noteCtrl.text,
-              );
-              if (!ctx.mounted) return;
-              Navigator.pop(ctx);
-              if (err != null && context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
-              }
-            },
-            child: Text(s.save),
-          ),
-        ],
       ),
     );
   }
@@ -749,7 +906,7 @@ class GroupDetailScreen extends StatelessWidget {
               TextField(
                 controller: emailCtrl,
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(hintText: 'Email (optional)'),
+                decoration: InputDecoration(hintText: s.emailOptional),
               ),
               if (inlineError.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -773,7 +930,7 @@ class GroupDetailScreen extends StatelessWidget {
                     : () async {
                         final name = nameCtrl.text.trim();
                         if (name.isEmpty) {
-                          setModalState(() => inlineError = 'Enter your friend’s name.');
+                          setModalState(() => inlineError = s.msgNeedFriendName);
                           return;
                         }
                         final digits = normalizePhone(phoneCtrl.text);
@@ -788,28 +945,45 @@ class GroupDetailScreen extends StatelessWidget {
                           saving = true;
                           inlineError = '';
                         });
-                        final err = await store.addMemberToGroup(
-                          g,
-                          GroupMember(
-                            id: 'm_${DateTime.now().millisecondsSinceEpoch}',
-                            name: name,
-                            phone: digits.length == 10 ? digits : '',
-                            email: em,
-                            color: hex,
-                          ),
-                        );
-                        if (!ctx.mounted) return;
-                        setModalState(() => saving = false);
-                        if (err != null) {
-                          setModalState(() => inlineError = err);
-                        } else {
-                          Navigator.pop(ctx);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Added "$name"!')),
+                        try {
+                          final err = await store.addMemberToGroup(
+                            g,
+                            GroupMember(
+                              id: 'm_${DateTime.now().millisecondsSinceEpoch}',
+                              name: name,
+                              phone: digits.length == 10 ? digits : '',
+                              email: em,
+                              color: hex,
+                            ),
                           );
+                          if (!ctx.mounted) return;
+                          if (err != null) {
+                            setModalState(() => inlineError = err);
+                          } else {
+                            Navigator.pop(ctx);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(s.msgAddedFriend(name))),
+                              );
+                            }
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setModalState(() => inlineError = friendlyErrorMessage(e, hi: store.isHi));
+                          }
+                        } finally {
+                          if (ctx.mounted) {
+                            setModalState(() => saving = false);
+                          }
                         }
                       },
-                child: Text(s.addFriend),
+                child: saving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                      )
+                    : Text(s.addFriend),
               ),
             ],
           ),
@@ -825,7 +999,7 @@ class GroupDetailScreen extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         backgroundColor: SplitNowColors.surface,
         title: Text('${s.deleteGroup}?'),
-        content: Text('This will permanently delete "${g.name}" and all its expenses for every member.'),
+        content: Text(s.confirmDeleteGroupBody(g.name)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
           ElevatedButton(
@@ -835,7 +1009,12 @@ class GroupDetailScreen extends StatelessWidget {
             ),
             onPressed: () async {
               Navigator.pop(ctx);
-              final err = await store.deleteGroup(g.id);
+              String? err;
+              try {
+                err = await store.deleteGroup(g.id);
+              } catch (e) {
+                err = friendlyErrorMessage(e, hi: store.isHi);
+              }
               if (!context.mounted) return;
               if (err != null) {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));

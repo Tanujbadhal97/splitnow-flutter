@@ -146,9 +146,26 @@ class GroupsTab extends StatelessWidget {
       final em = friendEmailCtrl.text.trim().toLowerCase();
       if (_looksLikeSelf(fn, digits)) {
         setModalState(() {
-          warnText = store.lang == 'hi'
-              ? '"$fn" आप ही लग रहे हैं — आप ग्रुप में पहले से शामिल हैं!'
-              : '"$fn" looks like you — you are already added to the group automatically!';
+          warnText = s.selfWarnText(fn);
+        });
+        return;
+      }
+      if (friendPhoneCtrl.text.trim().isNotEmpty && digits.length != 10) {
+        setModalState(() {
+          warnText = s.errBadPhone;
+        });
+        return;
+      }
+      final alreadyAdded = draftFriends.any((d) =>
+          (digits.length == 10 && d.phone == digits) ||
+          (em.isNotEmpty && d.email.toLowerCase() == em) ||
+          (digits.isEmpty && em.isEmpty && d.name.toLowerCase() == fn.toLowerCase()));
+      if (alreadyAdded) {
+        setModalState(() {
+          warnText = '';
+          friendNameCtrl.clear();
+          friendPhoneCtrl.clear();
+          friendEmailCtrl.clear();
         });
         return;
       }
@@ -200,14 +217,9 @@ class GroupsTab extends StatelessWidget {
                         initialValue: theme,
                         dropdownColor: SplitNowColors.surface2,
                         decoration: InputDecoration(labelText: s.theme),
-                        items: const [
-                          DropdownMenuItem(value: 'trip', child: Text('Trip')),
-                          DropdownMenuItem(value: 'home', child: Text('Home')),
-                          DropdownMenuItem(value: 'party', child: Text('Party')),
-                          DropdownMenuItem(value: 'food', child: Text('Food')),
-                          DropdownMenuItem(value: 'road', child: Text('Road')),
-                          DropdownMenuItem(value: 'misc', child: Text('Other')),
-                        ],
+                        items: ['trip', 'home', 'party', 'food', 'road', 'misc']
+                            .map((id) => DropdownMenuItem(value: id, child: Text(s.themeLabel(id))))
+                            .toList(),
                         onChanged: (v) => setModalState(() => theme = v ?? 'trip'),
                       ),
                     ),
@@ -227,7 +239,7 @@ class GroupsTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  '${s.addFriend} (optional — you are already included)',
+                  s.addFriendOptionalHint,
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 12.5,
@@ -236,28 +248,43 @@ class GroupsTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 if (known.isNotEmpty) ...[
+                  Text(
+                    s.knownFriendsHint(known.length),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: SplitNowColors.primaryLight,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
-                    children: known.take(8).map((kf) {
-                      final added = draftFriends.any((d) =>
-                          (d.phone.isNotEmpty && d.phone == normalizePhone(kf.phone)) ||
+                    children: known.map((kf) {
+                      final kfPhone = normalizePhone(kf.phone);
+                      final matchIdx = draftFriends.indexWhere((d) =>
+                          (kfPhone.length == 10 && d.phone == kfPhone) ||
+                          (kf.email.isNotEmpty && d.email.toLowerCase() == kf.email.toLowerCase()) ||
                           d.name.toLowerCase() == kf.name.toLowerCase());
+                      final added = matchIdx >= 0;
                       return ActionChip(
                         backgroundColor: added
                             ? SplitNowColors.mint.withValues(alpha: 0.2)
                             : SplitNowColors.surface2,
                         label: Text(added ? '✓ ${kf.name}' : '+ ${kf.name}'),
                         onPressed: () {
-                          if (added) return;
                           setModalState(() {
-                            draftFriends.add(GroupMember(
-                              id: 'm_${Random().nextInt(999999)}_${draftFriends.length}',
-                              name: kf.name,
-                              phone: normalizePhone(kf.phone),
-                              email: kf.email,
-                              color: kf.color,
-                            ));
+                            if (added) {
+                              draftFriends.removeAt(matchIdx);
+                            } else {
+                              draftFriends.add(GroupMember(
+                                id: 'm_${Random().nextInt(999999)}_${draftFriends.length}',
+                                name: kf.name,
+                                phone: kfPhone.length == 10 ? kfPhone : '',
+                                email: kf.email,
+                                color: kf.color,
+                              ));
+                            }
                           });
                         },
                       );
@@ -311,7 +338,7 @@ class GroupsTab extends StatelessWidget {
                 TextField(
                   controller: friendEmailCtrl,
                   keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(hintText: 'Email (optional)'),
+                  decoration: InputDecoration(hintText: s.emailOptional),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
@@ -336,14 +363,25 @@ class GroupsTab extends StatelessWidget {
                   ),
                 ],
                 if (draftFriends.isNotEmpty) ...[
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
+                  Text(
+                    s.selectedFriends(draftFriends.length),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: SplitNowColors.mint,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
                     children: draftFriends
                         .map((f) => Chip(
                               backgroundColor: SplitNowColors.surface2,
-                              label: Text(f.name),
+                              label: Text(
+                                f.phone.isNotEmpty ? '${f.name} · ${f.phone}' : f.name,
+                              ),
                               onDeleted: () => setModalState(() => draftFriends.remove(f)),
                             ))
                         .toList(),
@@ -355,33 +393,57 @@ class GroupsTab extends StatelessWidget {
                       ? null
                       : () async {
                           if (nameCtrl.text.trim().isEmpty) {
-                            setModalState(() => warnText = 'Enter a group name (e.g. Goa Trip).');
+                            setModalState(() => warnText = s.msgNeedGroupName);
                             return;
                           }
                           final pendingName = friendNameCtrl.text.trim();
-                          if (pendingName.isNotEmpty &&
-                              !_looksLikeSelf(pendingName, normalizePhone(friendPhoneCtrl.text))) {
-                            tryAddTypedFriend(setModalState);
+                          if (pendingName.isNotEmpty) {
+                            final pDigits = normalizePhone(friendPhoneCtrl.text);
+                            if (friendPhoneCtrl.text.trim().isNotEmpty && pDigits.length != 10) {
+                              setModalState(() => warnText = s.errBadPhone);
+                              return;
+                            }
+                            if (!_looksLikeSelf(pendingName, pDigits)) {
+                              tryAddTypedFriend(setModalState);
+                            }
                           }
                           setModalState(() {
                             saving = true;
                             warnText = '';
                           });
-                          final err = await store.createGroup(
-                            name: nameCtrl.text,
-                            theme: theme,
-                            currency: currency,
-                            extraFriends: draftFriends,
-                          );
-                          if (!ctx.mounted) return;
-                          setModalState(() => saving = false);
-                          if (err != null) {
-                            setModalState(() => warnText = err);
-                          } else {
-                            Navigator.pop(ctx);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Group created!')),
+                          try {
+                            final res = await store.createGroup(
+                              name: nameCtrl.text,
+                              theme: theme,
+                              currency: currency,
+                              extraFriends: List<GroupMember>.from(draftFriends),
                             );
+                            if (!ctx.mounted) return;
+                            if (res.error != null) {
+                              setModalState(() => warnText = res.error!);
+                            } else {
+                              final newGroupId = res.groupId;
+                              Navigator.pop(ctx);
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(s.msgGroupCreated)),
+                              );
+                              if (newGroupId != null && newGroupId.isNotEmpty) {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => GroupDetailScreen(store: store, groupId: newGroupId),
+                                  ),
+                                );
+                              }
+                            }
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setModalState(() => warnText = friendlyErrorMessage(e, hi: store.isHi));
+                            }
+                          } finally {
+                            if (ctx.mounted) {
+                              setModalState(() => saving = false);
+                            }
                           }
                         },
                   child: saving
@@ -422,9 +484,9 @@ class GroupsTab extends StatelessWidget {
             children: [
               Text(s.joinGroup, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
               const SizedBox(height: 6),
-              const Text(
-                'Scan a friend’s SplitNow QR code, or enter code / paste the invite link.',
-                style: TextStyle(color: SplitNowColors.muted, fontSize: 12.5),
+              Text(
+                s.scanOrPasteHint,
+                style: const TextStyle(color: SplitNowColors.muted, fontSize: 12.5),
               ),
               const SizedBox(height: 12),
               ElevatedButton.icon(
@@ -435,32 +497,49 @@ class GroupsTab extends StatelessWidget {
                 onPressed: joining
                     ? null
                     : () async {
-                        final scan = await PlatformIntent.scanQr();
-                        if (!ctx.mounted) return;
-                        if (scan.cancelled) return;
-                        if (scan.error != null) {
-                          setModalState(() => inlineError = scan.error!);
-                          return;
-                        }
-                        codeCtrl.text = scan.value ?? '';
-                        setModalState(() {
-                          joining = true;
-                          inlineError = '';
-                        });
-                        final err = await store.joinGroupByCode(codeCtrl.text);
-                        if (!ctx.mounted) return;
-                        setModalState(() => joining = false);
-                        if (err != null) {
-                          setModalState(() => inlineError = err);
-                        } else {
-                          Navigator.pop(ctx);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Joined group!')),
-                          );
+                        try {
+                          final scan = await PlatformIntent.scanQr();
+                          if (!ctx.mounted) return;
+                          if (scan.cancelled) return;
+                          if (scan.error != null) {
+                            setModalState(() => inlineError = friendlyErrorMessage(scan.error!, hi: store.isHi));
+                            return;
+                          }
+                          final scanned = (scan.value ?? '').trim();
+                          final extracted = extractInviteCode(scanned);
+                          codeCtrl.text = extracted.isNotEmpty ? extracted : scanned;
+                          if (codeCtrl.text.trim().isEmpty) {
+                            setModalState(() => inlineError = s.msgNeedInviteCode);
+                            return;
+                          }
+                          setModalState(() {
+                            joining = true;
+                            inlineError = '';
+                          });
+                          final err = await store.joinGroupByCode(codeCtrl.text);
+                          if (!ctx.mounted) return;
+                          if (err != null) {
+                            setModalState(() => inlineError = err);
+                          } else {
+                            Navigator.pop(ctx);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(s.msgJoinedGroup)),
+                              );
+                            }
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setModalState(() => inlineError = friendlyErrorMessage(e, hi: store.isHi));
+                          }
+                        } finally {
+                          if (ctx.mounted) {
+                            setModalState(() => joining = false);
+                          }
                         }
                       },
                 icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
-                label: Text(store.lang == 'hi' ? 'QR कोड स्कैन करें' : 'Scan QR code'),
+                label: Text(s.scanQrCode),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -492,23 +571,34 @@ class GroupsTab extends StatelessWidget {
                     ? null
                     : () async {
                         if (codeCtrl.text.trim().isEmpty) {
-                          setModalState(() => inlineError = 'Enter an invite code or scan a QR code.');
+                          setModalState(() => inlineError = s.msgNeedInviteCode);
                           return;
                         }
                         setModalState(() {
                           joining = true;
                           inlineError = '';
                         });
-                        final err = await store.joinGroupByCode(codeCtrl.text);
-                        if (!ctx.mounted) return;
-                        setModalState(() => joining = false);
-                        if (err != null) {
-                          setModalState(() => inlineError = err);
-                        } else {
-                          Navigator.pop(ctx);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Joined group!')),
-                          );
+                        try {
+                          final err = await store.joinGroupByCode(codeCtrl.text);
+                          if (!ctx.mounted) return;
+                          if (err != null) {
+                            setModalState(() => inlineError = err);
+                          } else {
+                            Navigator.pop(ctx);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(s.msgJoinedGroup)),
+                              );
+                            }
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setModalState(() => inlineError = friendlyErrorMessage(e, hi: store.isHi));
+                          }
+                        } finally {
+                          if (ctx.mounted) {
+                            setModalState(() => joining = false);
+                          }
                         }
                       },
                 child: joining
@@ -569,16 +659,16 @@ class _GroupCard extends StatelessWidget {
                               color: SplitNowColors.amber.withValues(alpha: 0.2),
                               borderRadius: BorderRadius.circular(99),
                             ),
-                            child: const Text(
-                              'Dup',
-                              style: TextStyle(color: SplitNowColors.amber, fontSize: 10.5, fontWeight: FontWeight.w800),
+                            child: Text(
+                              s.dupBadge,
+                              style: const TextStyle(color: SplitNowColors.amber, fontSize: 10.5, fontWeight: FontWeight.w800),
                             ),
                           ),
                       ],
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '${group.members.length} members · ${group.inviteCode}',
+                      '${s.membersCount(group.members.length)} · ${group.inviteCode}',
                       style: const TextStyle(color: SplitNowColors.muted, fontSize: 12),
                     ),
                     const SizedBox(height: 5),

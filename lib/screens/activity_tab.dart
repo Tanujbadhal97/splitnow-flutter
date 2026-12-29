@@ -96,7 +96,7 @@ class _ActivityTabState extends State<ActivityTab> {
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ChoiceChip(
-                      label: const Text('All groups'),
+                      label: Text(s.allGroupsLabel),
                       selected: _groupFilter == 'all',
                       onSelected: (_) => setState(() => _groupFilter = 'all'),
                     ),
@@ -123,7 +123,7 @@ class _ActivityTabState extends State<ActivityTab> {
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
-                    label: const Text('All'),
+                    label: Text(s.allLabel),
                     selected: _category == 'all',
                     onSelected: (_) => setState(() => _category = 'all'),
                   ),
@@ -180,9 +180,18 @@ class _ActivityTabState extends State<ActivityTab> {
                       final item = entries[idx];
                       final exp = item.expense;
                       final st = item.settlement;
+                      final payerLabel = exp != null
+                          ? (exp.payers.length > 1
+                              ? s.payersCount(exp.payers.length)
+                              : s.paidByText(
+                                  exp.payers.isNotEmpty
+                                      ? item.group.memberById(exp.payers.first.memberId).name
+                                      : 'Member',
+                                ))
+                          : '';
                       final subtitle = exp != null
-                          ? '${item.group.name} · Paid by ${exp.payers.length > 1 ? '${exp.payers.length} payers' : (exp.payers.isNotEmpty ? item.group.memberById(exp.payers.first.memberId).name : 'Member')} · ${item.date}'
-                          : '${item.group.name} · Settlement · ${item.date}';
+                          ? '${item.group.name} · $payerLabel · ${item.date}'
+                          : '${item.group.name} · ${s.settlementLabel} · ${item.date}';
                       return Card(
                         child: ListTile(
                           onTap: () {
@@ -258,7 +267,11 @@ class _ActivityTabState extends State<ActivityTab> {
         backgroundColor: SplitNowColors.surface,
         title: Text('${s.undo}?'),
         content: Text(
-          'Undo ${formatMoney(st.amountPaise, g.currency)} from ${g.memberById(st.fromId).name} to ${g.memberById(st.toId).name}?',
+          s.confirmUndoBody(
+            formatMoney(st.amountPaise, g.currency),
+            g.memberById(st.fromId).name,
+            g.memberById(st.toId).name,
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dCtx), child: Text(s.cancel)),

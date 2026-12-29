@@ -118,9 +118,20 @@ class WeightItem {
   const WeightItem({required this.memberId, required this.weight});
 }
 
-/// Deterministic integer-paise weighted allocation using the largest-remainder method.
-/// Exact ties are broken by list order (earliest selected member gets +1 paisa).
-List<ExpenseSplit> allocateByWeights(int totalPaise, List<WeightItem> items) {
+int minorStepForCurrency(String currencyCode) {
+  final meta = kCurrencies[currencyCode] ?? kCurrencies['INR']!;
+  return meta.decimals == 0 ? 100 : 1;
+}
+
+/// Deterministic integer minor-unit weighted allocation using the largest-remainder method.
+/// Exact ties are broken by list order (earliest selected member gets +step).
+/// For zero-decimal currencies like JPY, [step] = 100 so ¥100 ÷ 3 = ¥34 + ¥33 + ¥33.
+List<ExpenseSplit> allocateByWeights(
+  int totalPaise,
+  List<WeightItem> items, {
+  int step = 1,
+}) {
+  final safeStep = step <= 0 ? 1 : step;
   final safeTotal = totalPaise < 0 ? 0 : totalPaise;
   final totalW = items.fold<double>(0, (s, x) => s + (x.weight > 0 ? x.weight : 0));
   if (totalW <= 0 || safeTotal <= 0) {
@@ -129,15 +140,16 @@ List<ExpenseSplit> allocateByWeights(int totalPaise, List<WeightItem> items) {
         .toList();
   }
 
+  final totalUnits = (safeTotal / safeStep).round();
   final raw = <_AllocRow>[];
   for (var i = 0; i < items.length; i++) {
     final w = items[i].weight > 0 ? items[i].weight : 0.0;
-    final exact = w > 0 ? (safeTotal * w) / totalW : 0.0;
+    final exact = w > 0 ? (totalUnits * w) / totalW : 0.0;
     final floor = exact.floor();
     raw.add(_AllocRow(items[i].memberId, w, i, floor, exact - floor));
   }
 
-  var left = safeTotal - raw.fold<int>(0, (s, x) => s + x.floor);
+  var left = totalUnits - raw.fold<int>(0, (s, x) => s + x.floor);
   final sorted = List<_AllocRow>.from(raw)
     ..sort((a, b) {
       final cmp = b.rem.compareTo(a.rem);
@@ -151,7 +163,11 @@ List<ExpenseSplit> allocateByWeights(int totalPaise, List<WeightItem> items) {
   }
 
   return raw
-      .map((x) => ExpenseSplit(memberId: x.memberId, amountPaise: x.floor, value: x.weight))
+      .map((x) => ExpenseSplit(
+            memberId: x.memberId,
+            amountPaise: x.floor * safeStep,
+            value: x.weight,
+          ))
       .toList();
 }
 
@@ -182,8 +198,10 @@ SplitResult computeSplitsForMode(
   int totalPaise,
   List<String> selectedIds, {
   Map<String, String> customValues = const {},
+  String currency = 'INR',
 }) {
   final safeTotal = totalPaise < 0 ? 0 : totalPaise;
+  final step = minorStepForCurrency(currency);
   if (selectedIds.isEmpty) {
     return const SplitResult(valid: false, reason: 'no_participants', splits: []);
   }
@@ -191,6 +209,7 @@ SplitResult computeSplitsForMode(
     final alloc = allocateByWeights(
       safeTotal,
       selectedIds.map((id) => WeightItem(memberId: id, weight: 1)).toList(),
+      step: step,
     );
     return SplitResult(
       valid: safeTotal > 0,
@@ -224,11 +243,11 @@ SplitResult computeSplitsForMode(
     final sumPct = (items.fold<double>(0, (s, x) => s + x.weight) * 100).round() / 100;
     final ok = safeTotal > 0 && (sumPct - 100).abs() <= 0.01;
     final alloc = ok
-        ? allocateByWeights(safeTotal, items)
+        ? allocateByWeights(safeTotal, items, step: step)
         : items
             .map((it) => ExpenseSplit(
                   memberId: it.memberId,
-                  amountPaise: ((safeTotal * it.weight) / 100).round(),
+                  amountPaise: ((safeTotal * it.weight) / 100 / step).round() * step,
                   value: it.weight,
                 ))
             .toList();
@@ -245,12 +264,73 @@ SplitResult computeSplitsForMode(
   }).toList();
   final totalShares = items.fold<double>(0, (s, x) => s + x.weight);
   final ok = safeTotal > 0 && totalShares > 0;
-  final alloc = allocateByWeights(safeTotal, items);
+  final alloc = allocateByWeights(safeTotal, items, step: step);
   return SplitResult(
     valid: ok,
     reason: ok ? '' : 'shares_zero',
     splits: alloc.where((a) => a.amountPaise > 0).toList(),
   );
+}
+
+String formatSplitEachSummary(List<ExpenseSplit> splits, String currency, {bool hi = false}) {
+  if (splits.isEmpty) return '';
+  var minAmt = splits.first.amountPaise;
+  var maxAmt = splits.first.amountPaise;
+  for (final s in splits) {
+    if (s.amountPaise < minAmt) minAmt = s.amountPaise;
+    if (s.amountPaise > maxAmt) maxAmt = s.amountPaise;
+  }
+  if (minAmt == maxAmt) {
+    return hi
+        ? '${formatMoney(minAmt, currency)} हर किसी का'
+        : '${formatMoney(minAmt, currency)} each';
+  }
+  return hi
+      ? '${formatMoney(minAmt, currency)}–${formatMoney(maxAmt, currency)} हर किसी का'
+      : '${formatMoney(minAmt, currency)}–${formatMoney(maxAmt, currency)} each';
+}
+
+String extractInviteCode(String raw) {
+  final upper = raw.trim().toUpperCase();
+  final m = RegExp(r'SN-[A-Z0-9]{6,12}').firstMatch(upper);
+  return m != null ? m.group(0)! : '';
+}
+
+String friendlyErrorMessage(Object error, {bool hi = false}) {
+  final s = error.toString().toLowerCase();
+  if (s.contains('socketexception') ||
+      s.contains('failed host lookup') ||
+      s.contains('network is unreachable') ||
+      s.contains('connection refused') ||
+      s.contains('connection reset') ||
+      s.contains('no address associated')) {
+    return hi
+        ? 'इंटरनेट कनेक्शन नहीं है। कृपया इंटरनेट चालू करके दोबारा कोशिश करें।'
+        : 'No internet connection. Please check your connection and try again.';
+  }
+  if (s.contains('timeout') || s.contains('timed out')) {
+    return hi
+        ? 'सर्वर से जवाब आने में ज़्यादा समय लगा। कृपया दोबारा कोशिश करें।'
+        : 'Request timed out. Please try again.';
+  }
+  if (s.contains('handshakeexception') || s.contains('certificate')) {
+    return hi
+        ? 'सुरक्षित कनेक्शन नहीं बन पाया। कृपया अपना नेटवर्क जांचें।'
+        : 'Could not establish a secure connection. Please check your network.';
+  }
+  if (s.contains('permission_denied') || s.contains('missing or insufficient permissions')) {
+    return hi
+        ? 'इस काम की अनुमति नहीं है। कृपया लॉग इन जांचें या दोबारा कोशिश करें।'
+        : 'Permission denied. Please sign in again or check your group access.';
+  }
+  if (s.contains('failed_precondition') || s.contains('already exists') || s.contains('aborted')) {
+    return hi
+        ? 'किसी और ने अभी यह डेटा अपडेट किया है। कृपया दोबारा कोशिश करें।'
+        : 'This item was just updated by someone else. Please try again.';
+  }
+  return hi
+      ? 'कुछ गलत हो गया। कृपया दोबारा कोशिश करें।'
+      : 'Something went wrong. Please try again.';
 }
 
 class MemberStat {

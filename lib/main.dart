@@ -17,17 +17,24 @@ class SplitNowApp extends StatefulWidget {
   State<SplitNowApp> createState() => _SplitNowAppState();
 }
 
-class _SplitNowAppState extends State<SplitNowApp> {
+class _SplitNowAppState extends State<SplitNowApp> with WidgetsBindingObserver {
   final SplitNowStore _store = SplitNowStore();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _store.init();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _store.setAppActive(state == AppLifecycleState.resumed);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _store.dispose();
     super.dispose();
   }
