@@ -5,14 +5,23 @@ import 'package:flutter/material.dart';
 import '../calc/split_calc.dart';
 import '../i18n/strings.dart';
 import '../models/models.dart';
-import '../services/platform_intent.dart';
 import '../services/splitnow_store.dart';
 import '../theme/splitnow_theme.dart';
 import 'group_detail_screen.dart';
+import 'join_sheet.dart';
 
-class GroupsTab extends StatelessWidget {
+class GroupsTab extends StatefulWidget {
   final SplitNowStore store;
   const GroupsTab({super.key, required this.store});
+
+  @override
+  State<GroupsTab> createState() => _GroupsTabState();
+}
+
+class _GroupsTabState extends State<GroupsTab> {
+  bool _showSettled = false;
+
+  SplitNowStore get store => widget.store;
 
   List<GroupMember> _knownFriends() {
     final seen = <String, GroupMember>{};
@@ -32,6 +41,28 @@ class GroupsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = S(store.lang);
+    final activeGroups = <(GroupModel, GroupStats)>[];
+    final settledGroups = <(GroupModel, GroupStats)>[];
+    final pendingByCurrency = <String, int>{};
+    var totalExpenses = 0;
+
+    for (final g in store.groups) {
+      final st = computeGroupStats(g);
+      totalExpenses += g.expenses.length;
+      if (st.totalPendingPaise > 0) {
+        activeGroups.add((g, st));
+        pendingByCurrency[g.currency] =
+            (pendingByCurrency[g.currency] ?? 0) + st.totalPendingPaise;
+      } else {
+        settledGroups.add((g, st));
+      }
+    }
+
+    final primaryPendingEntry = pendingByCurrency.isEmpty
+        ? const MapEntry('INR', 0)
+        : pendingByCurrency.entries.first;
+    final hasAnyGroups = store.groups.isNotEmpty;
+
     return RefreshIndicator(
       color: SplitNowColors.mint,
       backgroundColor: SplitNowColors.surface,
@@ -59,7 +90,42 @@ class GroupsTab extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+          if (hasAnyGroups) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.overallOutstanding,
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: SplitNowColors.muted),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    pendingByCurrency.length > 1
+                        ? pendingByCurrency.entries
+                            .map((e) => formatMoney(e.value, e.key))
+                            .join(' · ')
+                        : formatMoney(primaryPendingEntry.value, primaryPendingEntry.key),
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      color: primaryPendingEntry.value == 0
+                          ? SplitNowColors.mint
+                          : SplitNowColors.amber,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    s.activeGroupsSummary(activeGroups.length, totalExpenses),
+                    style: const TextStyle(color: SplitNowColors.muted, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
           if (store.errorMessage.isNotEmpty) ...[
             Container(
               padding: const EdgeInsets.all(10),
@@ -75,7 +141,7 @@ class GroupsTab extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          if (store.groups.isEmpty)
+          if (!hasAnyGroups)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(28),
@@ -97,19 +163,61 @@ class GroupsTab extends StatelessWidget {
                 ),
               ),
             )
-          else
-            for (final group in store.groups) ...[
+          else ...[
+            for (final pair in activeGroups) ...[
               _GroupCard(
-                group: group,
+                group: pair.$1,
+                stats: pair.$2,
                 store: store,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => GroupDetailScreen(store: store, groupId: group.id),
+                    builder: (_) => GroupDetailScreen(store: store, groupId: pair.$1.id),
                   ),
                 ),
               ),
               const SizedBox(height: 12),
             ],
+            if (_showSettled)
+              for (final pair in settledGroups) ...[
+                _GroupCard(
+                  group: pair.$1,
+                  stats: pair.$2,
+                  store: store,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => GroupDetailScreen(store: store, groupId: pair.$1.id),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+            if (settledGroups.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              if (!_showSettled)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    s.hidingSettledHint(settledGroups.length),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: SplitNowColors.muted, fontSize: 12.5),
+                  ),
+                ),
+              Center(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: SplitNowColors.primaryLight.withValues(alpha: 0.6)),
+                    foregroundColor: SplitNowColors.primaryLight,
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                  ),
+                  onPressed: () => setState(() => _showSettled = !_showSettled),
+                  child: Text(
+                    _showSettled ? s.hideSettledBtn : s.showSettledBtn(settledGroups.length),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ],
         ],
       ),
     );
@@ -463,170 +571,26 @@ class GroupsTab extends StatelessWidget {
   }
 
   void _openJoinSheet(BuildContext context) {
-    final s = S(store.lang);
-    final codeCtrl = TextEditingController();
-    bool joining = false;
-    String inlineError = '';
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            18,
-            18,
-            MediaQuery.of(ctx).viewInsets.bottom + 20,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(s.joinGroup, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 6),
-              Text(
-                s.scanOrPasteHint,
-                style: const TextStyle(color: SplitNowColors.muted, fontSize: 12.5),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: SplitNowColors.mint,
-                  foregroundColor: const Color(0xFF06231C),
-                ),
-                onPressed: joining
-                    ? null
-                    : () async {
-                        try {
-                          final scan = await PlatformIntent.scanQr();
-                          if (!ctx.mounted) return;
-                          if (scan.cancelled) return;
-                          if (scan.error != null) {
-                            setModalState(() => inlineError = friendlyErrorMessage(scan.error!, hi: store.isHi));
-                            return;
-                          }
-                          final scanned = (scan.value ?? '').trim();
-                          final extracted = extractInviteCode(scanned);
-                          codeCtrl.text = extracted.isNotEmpty ? extracted : scanned;
-                          if (codeCtrl.text.trim().isEmpty) {
-                            setModalState(() => inlineError = s.msgNeedInviteCode);
-                            return;
-                          }
-                          setModalState(() {
-                            joining = true;
-                            inlineError = '';
-                          });
-                          final err = await store.joinGroupByCode(codeCtrl.text);
-                          if (!ctx.mounted) return;
-                          if (err != null) {
-                            setModalState(() => inlineError = err);
-                          } else {
-                            Navigator.pop(ctx);
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(s.msgJoinedGroup)),
-                              );
-                            }
-                          }
-                        } catch (e) {
-                          if (ctx.mounted) {
-                            setModalState(() => inlineError = friendlyErrorMessage(e, hi: store.isHi));
-                          }
-                        } finally {
-                          if (ctx.mounted) {
-                            setModalState(() => joining = false);
-                          }
-                        }
-                      },
-                icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
-                label: Text(s.scanQrCode),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: codeCtrl,
-                textCapitalization: TextCapitalization.characters,
-                onChanged: (_) {
-                  if (inlineError.isNotEmpty) setModalState(() => inlineError = '');
-                },
-                decoration: InputDecoration(hintText: s.enterInviteCode),
-              ),
-              if (inlineError.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: SplitNowColors.amber.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: SplitNowColors.amber.withValues(alpha: 0.5)),
-                  ),
-                  child: Text(
-                    inlineError,
-                    style: const TextStyle(color: SplitNowColors.amber, fontSize: 12.5, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 14),
-              ElevatedButton(
-                onPressed: joining
-                    ? null
-                    : () async {
-                        if (codeCtrl.text.trim().isEmpty) {
-                          setModalState(() => inlineError = s.msgNeedInviteCode);
-                          return;
-                        }
-                        setModalState(() {
-                          joining = true;
-                          inlineError = '';
-                        });
-                        try {
-                          final err = await store.joinGroupByCode(codeCtrl.text);
-                          if (!ctx.mounted) return;
-                          if (err != null) {
-                            setModalState(() => inlineError = err);
-                          } else {
-                            Navigator.pop(ctx);
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(s.msgJoinedGroup)),
-                              );
-                            }
-                          }
-                        } catch (e) {
-                          if (ctx.mounted) {
-                            setModalState(() => inlineError = friendlyErrorMessage(e, hi: store.isHi));
-                          }
-                        } finally {
-                          if (ctx.mounted) {
-                            setModalState(() => joining = false);
-                          }
-                        }
-                      },
-                child: joining
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
-                      )
-                    : Text(s.joinGroup),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    openSplitNowJoinSheet(context, store: store);
   }
 }
 
 class _GroupCard extends StatelessWidget {
   final GroupModel group;
+  final GroupStats stats;
   final SplitNowStore store;
   final VoidCallback onTap;
-  const _GroupCard({required this.group, required this.store, required this.onTap});
+  const _GroupCard({
+    required this.group,
+    required this.stats,
+    required this.store,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
     final s = S(store.lang);
-    final st = computeGroupStats(group);
+    final st = stats;
     final hasDup = detectDuplicateMembers(group).isNotEmpty;
     return Card(
       child: InkWell(
@@ -672,35 +636,48 @@ class _GroupCard extends StatelessWidget {
                       style: const TextStyle(color: SplitNowColors.muted, fontSize: 12),
                     ),
                     const SizedBox(height: 5),
-                    Text(
-                      st.totalPendingPaise == 0
-                          ? '${s.totalSpend}: ${formatMoney(st.totalSpendPaise, group.currency)} · ${s.settledUp}'
-                          : '${s.totalSpend}: ${formatMoney(st.totalSpendPaise, group.currency)}',
-                      style: TextStyle(
-                        color: st.totalPendingPaise == 0 ? SplitNowColors.mint : SplitNowColors.muted,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                    if (st.totalPendingPaise == 0)
+                      Text(
+                        '${s.totalSpend}: ${formatMoney(st.totalSpendPaise, group.currency)} · ${s.settledUp}',
+                        style: const TextStyle(
+                          color: SplitNowColors.mint,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      )
+                    else ...[
+                      Text(
+                        '${s.pendingBalance.toLowerCase()} ${formatMoney(st.totalPendingPaise, group.currency)}',
+                        style: const TextStyle(
+                          color: SplitNowColors.amber,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
-                    ),
+                      for (final tr in st.transfers.take(2))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            s.owesLine(
+                              group.memberById(tr.fromId).name,
+                              group.memberById(tr.toId).name,
+                              formatMoney(tr.amountPaise, group.currency),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: SplitNowColors.muted,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),
               const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    formatMoney(st.totalPendingPaise, group.currency),
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                      color: st.totalPendingPaise == 0 ? SplitNowColors.mint : SplitNowColors.amber,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  const Icon(Icons.chevron_right_rounded, color: SplitNowColors.muted, size: 18),
-                ],
-              ),
+              const Icon(Icons.chevron_right_rounded, color: SplitNowColors.muted, size: 20),
             ],
           ),
         ),

@@ -311,9 +311,14 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('ActivityTab renders expenses and settlements, filters, and confirms undo', (tester) async {
+  testWidgets('ActivityTab renders 2 tabs, dropdown filters, search, clear, and undo confirm', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final store = SplitNowStore();
-    store.debugSeedForTest(uid: 'u_tanuj', seedGroups: [_sampleInrGroup()]);
+    store.debugSeedForTest(uid: 'u_tanuj', seedGroups: [_sampleInrGroup(), _sampleJpyGroup()]);
 
     await tester.pumpWidget(
       MaterialApp(
@@ -323,8 +328,24 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('All activity'), findsOneWidget);
+    expect(find.text('Settlements'), findsOneWidget);
+    expect(find.byKey(const Key('activity_group_dropdown')), findsOneWidget);
+    expect(find.byKey(const Key('activity_category_dropdown')), findsOneWidget);
     expect(find.text('Hotel Stay'), findsOneWidget);
     expect(find.text('Ishita → Tanuj'), findsOneWidget);
+
+    // Switch to Settlements tab -> Category dropdown hidden, only settlement shown
+    await tester.tap(find.text('Settlements'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('activity_category_dropdown')), findsNothing);
+    expect(find.text('Hotel Stay'), findsNothing);
+    expect(find.text('Ishita → Tanuj'), findsOneWidget);
+
+    // Clear resets back to All activity
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hotel Stay'), findsOneWidget);
 
     // Search filters down to settlement only
     await tester.enterText(find.byType(TextField).first, 'Ishita');
@@ -337,6 +358,69 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Undo?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    store.dispose();
+  });
+
+  testWidgets('HomeShell shows context-aware FABs, settled toggle, activity badge, and Camera/Gallery QR sheet', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = SplitNowStore();
+    store.debugSeedForTest(
+      uid: 'u_tanuj',
+      displayName: 'Tanuj',
+      seedGroups: [_sampleInrGroup(), _sampleJpyGroup()],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildSplitNowTheme(),
+        home: HomeShell(store: store),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Groups tab: web-parity Overall outstanding + active group + collapsed settled group
+    expect(find.text('Overall, outstanding'), findsOneWidget);
+    expect(find.text('Goa Trip'), findsOneWidget);
+    expect(find.text('Tokyo Trip'), findsNothing);
+    expect(find.text('Show 1 settled-up group'), findsOneWidget);
+    expect(find.byKey(const Key('fab_add_expense')), findsOneWidget);
+    // Activity badge shows 2 (1 expense + 1 settlement)
+    expect(find.text('2'), findsOneWidget);
+
+    // Tap Show 1 settled-up group -> reveals Tokyo Trip
+    await tester.tap(find.text('Show 1 settled-up group'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tokyo Trip'), findsOneWidget);
+
+    // Friends tab -> shows Add friend FAB (NOT Add expense)
+    await tester.tap(find.text('Friends'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('fab_add_friend')), findsOneWidget);
+    expect(find.byKey(const Key('fab_add_expense')), findsNothing);
+
+    // Activity tab -> shows Add expense FAB
+    await tester.tap(find.text('Activity'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('fab_add_expense')), findsOneWidget);
+
+    // Account tab -> no FAB
+    await tester.tap(find.text('Account'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('fab_add_expense')), findsNothing);
+    expect(find.byKey(const Key('fab_add_friend')), findsNothing);
+
+    // Top-right QR scanner button -> opens Join sheet with both Camera and Gallery options
+    await tester.tap(find.byTooltip('Scan QR code'));
+    await tester.pumpAndSettle();
+    expect(find.text('Camera'), findsOneWidget);
+    expect(find.text('Gallery'), findsOneWidget);
+    await tester.tap(find.byTooltip('Cancel'));
     await tester.pumpAndSettle();
 
     store.dispose();

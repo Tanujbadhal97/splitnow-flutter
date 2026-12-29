@@ -112,12 +112,12 @@ jobs:
                       'signingConfig = signingConfigs.getByName("debug")',
                       'signingConfig = signingConfigs.getByName("debug")\n            isMinifyEnabled = false\n            isShrinkResources = false\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
                   )
-              s += '\ndependencies {\n    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")\n}\n'
+              s += '\ndependencies {\n    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")\n    implementation("com.google.mlkit:barcode-scanning:17.3.0")\n}\n'
               open(kts, 'w').write(s)
               print('Patched build.gradle.kts (signed=' + str(has_key) + ')')
           elif os.path.exists(groovy):
               s = open(groovy).read()
-              s += "\ndependencies {\n    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'\n}\n"
+              s += "\ndependencies {\n    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'\n    implementation 'com.google.mlkit:barcode-scanning:17.3.0'\n}\n"
               open(groovy, 'w').write(s)
               print('Patched build.gradle')
           PY

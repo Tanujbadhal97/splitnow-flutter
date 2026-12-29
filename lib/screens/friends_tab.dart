@@ -5,6 +5,7 @@ import '../i18n/strings.dart';
 import '../services/platform_intent.dart';
 import '../services/splitnow_store.dart';
 import '../theme/splitnow_theme.dart';
+import 'add_friend_sheet.dart';
 
 class FriendsTab extends StatelessWidget {
   final SplitNowStore store;
@@ -44,11 +45,32 @@ class FriendsTab extends StatelessWidget {
         onRefresh: store.loadAllData,
         child: ListView(
           children: [
-            const SizedBox(height: 160),
+            const SizedBox(height: 120),
             Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text(s.noFriends, style: const TextStyle(color: SplitNowColors.muted)),
+                child: Column(
+                  children: [
+                    const Icon(Icons.people_outline_rounded, size: 44, color: SplitNowColors.muted),
+                    const SizedBox(height: 10),
+                    Text(
+                      s.noFriends,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: SplitNowColors.muted, fontSize: 14.5),
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: SplitNowColors.mint,
+                        foregroundColor: const Color(0xFF06231C),
+                        minimumSize: const Size(180, 44),
+                      ),
+                      onPressed: () => openSplitNowAddFriendSheet(context, store: store),
+                      icon: const Icon(Icons.person_add_alt_1_rounded, size: 19),
+                      label: Text(s.addFriend, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],

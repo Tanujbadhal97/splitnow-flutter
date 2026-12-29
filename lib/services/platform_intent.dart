@@ -91,4 +91,19 @@ class PlatformIntent {
       return const QrScanResult(error: 'QR scanner unavailable. Paste invite code or link.');
     }
   }
+
+  static Future<QrScanResult> scanQrFromGallery() async {
+    try {
+      final val = await _channel.invokeMethod<String?>('scanQrFromGallery');
+      if (val == null || val.trim().isEmpty) return const QrScanResult(cancelled: true);
+      return QrScanResult(value: val.trim());
+    } on PlatformException catch (e) {
+      if (e.code == 'NO_QR_FOUND') {
+        return QrScanResult(error: e.message ?? 'No QR code found in this image.');
+      }
+      return QrScanResult(error: e.message ?? 'Could not scan QR from gallery.');
+    } catch (_) {
+      return const QrScanResult(error: 'Gallery QR scan unavailable on this device.');
+    }
+  }
 }

@@ -16,28 +16,45 @@ class ActivityTab extends StatefulWidget {
 }
 
 class _ActivityTabState extends State<ActivityTab> {
+  final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
   String _category = 'all';
   String _groupFilter = 'all';
+  int _modeTab = 0; // 0 = All activity, 1 = Settlements only
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = S(widget.store.lang);
+    final groups = widget.store.groups;
+    final effectiveGroup = (_groupFilter != 'all' && groups.any((g) => g.id == _groupFilter))
+        ? _groupFilter
+        : 'all';
+    final hasActiveFilters =
+        _query.isNotEmpty || _category != 'all' || effectiveGroup != 'all' || _modeTab != 0;
+
     final entries = <_ActEntry>[];
-    for (final g in widget.store.groups) {
-      if (_groupFilter != 'all' && g.id != _groupFilter) continue;
-      for (final e in g.expenses) {
-        if (_category != 'all' && e.category != _category) continue;
-        final payerNames = e.payers.map((p) => g.memberById(p.memberId).name).join(', ');
-        if (_query.isNotEmpty &&
-            !e.title.toLowerCase().contains(_query) &&
-            !g.name.toLowerCase().contains(_query) &&
-            !payerNames.toLowerCase().contains(_query)) {
-          continue;
+    for (final g in groups) {
+      if (effectiveGroup != 'all' && g.id != effectiveGroup) continue;
+      if (_modeTab == 0) {
+        for (final e in g.expenses) {
+          if (_category != 'all' && e.category != _category) continue;
+          final payerNames = e.payers.map((p) => g.memberById(p.memberId).name).join(', ');
+          if (_query.isNotEmpty &&
+              !e.title.toLowerCase().contains(_query) &&
+              !g.name.toLowerCase().contains(_query) &&
+              !payerNames.toLowerCase().contains(_query)) {
+            continue;
+          }
+          entries.add(_ActEntry.expense(g, e));
         }
-        entries.add(_ActEntry.expense(g, e));
       }
-      if (_category == 'all') {
+      if (_category == 'all' || _modeTab == 1) {
         for (final st in g.settlements) {
           final label = '${g.memberById(st.fromId).name} → ${g.memberById(st.toId).name}';
           if (_query.isNotEmpty &&
@@ -79,73 +96,158 @@ class _ActivityTabState extends State<ActivityTab> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: TextField(
+              controller: _searchCtrl,
               onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
               decoration: InputDecoration(
                 hintText: s.search,
                 prefixIcon: const Icon(Icons.search_rounded, size: 20, color: SplitNowColors.muted),
+                suffixIcon: _query.isNotEmpty
+                    ? IconButton(
+                        tooltip: s.clearFilters,
+                        icon: const Icon(Icons.close_rounded, size: 18, color: SplitNowColors.muted),
+                        onPressed: () => setState(() {
+                          _searchCtrl.clear();
+                          _query = '';
+                        }),
+                      )
+                    : null,
               ),
             ),
           ),
-          if (widget.store.groups.length > 1)
-            SizedBox(
-              height: 36,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+          // Clean 2-tab pill switcher (max 2 tabs)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: SplitNowColors.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: SplitNowColors.border),
+              ),
+              child: Row(
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(s.allGroupsLabel),
-                      selected: _groupFilter == 'all',
-                      onSelected: (_) => setState(() => _groupFilter = 'all'),
+                  Expanded(
+                    child: _ActTabPill(
+                      label: s.tabAllActivity,
+                      active: _modeTab == 0,
+                      onTap: () => setState(() => _modeTab = 0),
                     ),
                   ),
-                  for (final g in widget.store.groups)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(g.name),
-                        selected: _groupFilter == g.id,
-                        onSelected: (_) => setState(() => _groupFilter = g.id),
-                      ),
+                  Expanded(
+                    child: _ActTabPill(
+                      label: s.tabSettlements,
+                      active: _modeTab == 1,
+                      onTap: () => setState(() {
+                        _modeTab = 1;
+                        _category = 'all';
+                      }),
                     ),
+                  ),
                 ],
               ),
             ),
-          const SizedBox(height: 6),
-          SizedBox(
-            height: 38,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+          ),
+          const SizedBox(height: 10),
+          // Compact side-by-side Group & Category dropdowns
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(s.allLabel),
-                    selected: _category == 'all',
-                    onSelected: (_) => setState(() => _category = 'all'),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    key: const Key('activity_group_dropdown'),
+                    initialValue: effectiveGroup,
+                    isExpanded: true,
+                    dropdownColor: SplitNowColors.surface2,
+                    decoration: InputDecoration(
+                      labelText: s.filterGroup,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'all',
+                        child: Text(s.allGroupsLabel, overflow: TextOverflow.ellipsis),
+                      ),
+                      for (final g in groups)
+                        DropdownMenuItem(
+                          value: g.id,
+                          child: Text(g.name, overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() => _groupFilter = v ?? 'all'),
                   ),
                 ),
-                for (final c in kCategories)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text('${c.icon} ${widget.store.lang == 'hi' ? c.hi : c.en}'),
-                      selected: _category == c.id,
-                      onSelected: (_) => setState(() => _category = c.id),
+                if (_modeTab == 0) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      key: const Key('activity_category_dropdown'),
+                      initialValue: _category,
+                      isExpanded: true,
+                      dropdownColor: SplitNowColors.surface2,
+                      decoration: InputDecoration(
+                        labelText: s.filterCategory,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                      items: [
+                        DropdownMenuItem(
+                          value: 'all',
+                          child: Text(s.allCategoriesLabel, overflow: TextOverflow.ellipsis),
+                        ),
+                        for (final c in kCategories)
+                          DropdownMenuItem(
+                            value: c.id,
+                            child: Text(
+                              '${c.icon} ${widget.store.lang == 'hi' ? c.hi : c.en}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setState(() => _category = v ?? 'all'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 6, 12, 4),
+            child: Row(
+              children: [
+                Text(
+                  s.activityResults(entries.length),
+                  style: const TextStyle(color: SplitNowColors.muted, fontSize: 11.5, fontWeight: FontWeight.w600),
+                ),
+                const Spacer(),
+                if (hasActiveFilters)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => setState(() {
+                      _searchCtrl.clear();
+                      _query = '';
+                      _category = 'all';
+                      _groupFilter = 'all';
+                      _modeTab = 0;
+                    }),
+                    child: Text(
+                      s.clearFilters,
+                      style: const TextStyle(fontSize: 12, color: SplitNowColors.mint, fontWeight: FontWeight.w700),
                     ),
                   ),
               ],
             ),
           ),
-          const SizedBox(height: 8),
           Expanded(
             child: entries.isEmpty
                 ? ListView(
                     children: [
-                      const SizedBox(height: 90),
+                      const SizedBox(height: 80),
                       Center(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -154,7 +256,7 @@ class _ActivityTabState extends State<ActivityTab> {
                               const Icon(Icons.receipt_long_outlined, size: 42, color: SplitNowColors.muted),
                               const SizedBox(height: 10),
                               Text(s.noActivity, style: const TextStyle(color: SplitNowColors.muted, fontSize: 14.5)),
-                              if (widget.store.groups.isNotEmpty) ...[
+                              if (groups.isNotEmpty) ...[
                                 const SizedBox(height: 14),
                                 ElevatedButton.icon(
                                   style: ElevatedButton.styleFrom(minimumSize: const Size(180, 44)),
@@ -336,4 +438,41 @@ class _ActEntry {
         icon: '💸',
         isSettlement: true,
       );
+}
+
+class _ActTabPill extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+  const _ActTabPill({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+          color: active ? SplitNowColors.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: active ? Colors.white : SplitNowColors.muted,
+          ),
+        ),
+      ),
+    );
+  }
 }

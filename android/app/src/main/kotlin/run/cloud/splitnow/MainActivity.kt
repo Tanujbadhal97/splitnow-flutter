@@ -1,12 +1,16 @@
 package run.cloud.splitnow
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
@@ -24,8 +28,10 @@ class MainActivity : FlutterActivity() {
     private val channelName = "run.cloud.splitnow/intent"
     private val keyAlias = "splitnow_session_aes_key"
     private val sessionFileName = "splitnow_session.enc"
+    private val pickQrImageRequestCode = 7412
     private var methodChannel: MethodChannel? = null
     private var initialLink: String? = null
+    private var pendingGalleryResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -145,8 +151,75 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                 }
+                "scanQrFromGallery" -> {
+                    pendingGalleryResult?.success(null)
+                    pendingGalleryResult = result
+                    try {
+                        val pickIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(
+                            Intent.createChooser(pickIntent, "Select QR image"),
+                            pickQrImageRequestCode
+                        )
+                    } catch (t: Throwable) {
+                        pendingGalleryResult = null
+                        result.error(
+                            "GALLERY_UNAVAILABLE",
+                            "Could not open gallery on this device.",
+                            null
+                        )
+                    }
+                }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != pickQrImageRequestCode) return
+        val callback = pendingGalleryResult ?: return
+        pendingGalleryResult = null
+        val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+        if (uri == null) {
+            callback.success(null)
+            return
+        }
+        try {
+            val image = InputImage.fromFilePath(this, uri)
+            val options = BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build()
+            val scanner = BarcodeScanning.getClient(options)
+            scanner.process(image)
+                .addOnSuccessListener { barcodes ->
+                    val raw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
+                    if (raw.isNullOrBlank()) {
+                        callback.error("NO_QR_FOUND", "No QR code found in this image.", null)
+                    } else {
+                        callback.success(raw.trim())
+                    }
+                }
+                .addOnFailureListener { e ->
+                    callback.error(
+                        "QR_IMAGE_FAILED",
+                        e.message ?: "Could not read QR code from this image.",
+                        null
+                    )
+                }
+                .addOnCompleteListener {
+                    scanner.close()
+                }
+        } catch (t: Throwable) {
+            callback.error(
+                "QR_IMAGE_FAILED",
+                t.message ?: "Could not open the selected image.",
+                null
+            )
         }
     }
 

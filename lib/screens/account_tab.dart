@@ -390,7 +390,7 @@ class _AccountTabState extends State<AccountTab> {
         const SizedBox(height: 16),
         const Center(
           child: Text(
-            'SplitNow v1.1.0 (build 5) · Synced with splitnow.cloud.run',
+            'SplitNow v1.2.0 (build 6) · Synced with splitnow.cloud.run',
             style: TextStyle(color: SplitNowColors.muted, fontSize: 11.5),
           ),
         ),

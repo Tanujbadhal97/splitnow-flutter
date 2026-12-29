@@ -214,4 +214,32 @@ class S {
         return hi ? 'अन्य' : 'Other';
     }
   }
+
+  String get scanCamera => hi ? 'कैमरा' : 'Camera';
+  String get scanGallery => hi ? 'गैलरी' : 'Gallery';
+  String get noQrInImage => hi ? 'इस फोटो में कोई QR कोड नहीं मिला।' : 'No QR code found in this image.';
+  String get allCategoriesLabel => hi ? 'सभी श्रेणियाँ' : 'All categories';
+  String get tabAllActivity => hi ? 'सभी' : 'All activity';
+  String get tabSettlements => hi ? 'सेटलमेंट' : 'Settlements';
+  String get filterGroup => hi ? 'ग्रुप' : 'Group';
+  String get filterCategory => hi ? 'श्रेणी' : 'Category';
+  String get clearFilters => hi ? 'हटाएं' : 'Clear';
+  String get refresh => hi ? 'रिफ्रेश' : 'Refresh';
+  String get msgNeedGroupForFriend => hi
+      ? 'दोस्त जोड़ने के लिए पहले ग्रुप बनाएं या जॉइन करें।'
+      : 'Create or join a group first to add a friend.';
+  String activityResults(int n) => hi ? '$n रिकॉर्ड' : '$n ${n == 1 ? 'entry' : 'entries'}';
+  String get overallOutstanding => hi ? 'कुल बाकी' : 'Overall, outstanding';
+  String activeGroupsSummary(int active, int expenses) => hi
+      ? '$active सक्रिय · $expenses कुल खर्च'
+      : '$active active · $expenses total ${expenses == 1 ? 'expense' : 'expenses'}';
+  String owesLine(String from, String to, String amount) =>
+      hi ? '$from → $to $amount बाकी' : '$from owes $to $amount';
+  String hidingSettledHint(int n) => hi
+      ? '$n सेटल हो चुका ग्रुप छुपाया गया है।'
+      : 'Hiding $n settled-up ${n == 1 ? 'group' : 'groups'} to keep your list clean.';
+  String showSettledBtn(int n) => hi
+      ? '$n सेटल ग्रुप दिखाएं'
+      : 'Show $n settled-up ${n == 1 ? 'group' : 'groups'}';
+  String get hideSettledBtn => hi ? 'सेटल ग्रुप छुपाएं' : 'Hide settled-up groups';
 }

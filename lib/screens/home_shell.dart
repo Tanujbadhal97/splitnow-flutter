@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../i18n/strings.dart';
-import '../services/platform_intent.dart';
 import '../services/splitnow_store.dart';
 import '../theme/splitnow_theme.dart';
 import 'account_tab.dart';
 import 'activity_tab.dart';
+import 'add_friend_sheet.dart';
 import 'expense_sheet.dart';
 import 'friends_tab.dart';
 import 'groups_tab.dart';
+import 'join_sheet.dart';
 
 class HomeShell extends StatefulWidget {
   final SplitNowStore store;
@@ -42,19 +43,37 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _quickScanQr() async {
-    final s = S(widget.store.lang);
-    final scan = await PlatformIntent.scanQr();
-    if (!mounted || scan.cancelled) return;
-    if (scan.error != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(scan.error!)));
-      return;
+    final joined = await openSplitNowJoinSheet(context, store: widget.store);
+    if (joined && mounted) {
+      setState(() => _index = 0);
     }
-    final err = await widget.store.joinGroupByCode(scan.value ?? '');
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(err ?? s.msgJoinedGroup)),
-    );
-    if (err == null) setState(() => _index = 0);
+  }
+
+  int get _totalActivityCount => widget.store.groups
+      .fold<int>(0, (sum, g) => sum + g.expenses.length + g.settlements.length);
+
+  Widget? _buildFab(S s) {
+    if (_index == 1) {
+      return FloatingActionButton.extended(
+        key: const Key('fab_add_friend'),
+        backgroundColor: SplitNowColors.mint,
+        foregroundColor: const Color(0xFF06231C),
+        onPressed: () => openSplitNowAddFriendSheet(context, store: widget.store),
+        icon: const Icon(Icons.person_add_alt_1_rounded),
+        label: Text(s.addFriend, style: const TextStyle(fontWeight: FontWeight.w800)),
+      );
+    }
+    if ((_index == 0 || _index == 2) && widget.store.groups.isNotEmpty) {
+      return FloatingActionButton.extended(
+        key: const Key('fab_add_expense'),
+        backgroundColor: SplitNowColors.primary,
+        foregroundColor: Colors.white,
+        onPressed: () => openSplitNowExpenseSheet(context, store: widget.store),
+        icon: const Icon(Icons.add_rounded),
+        label: Text(s.addExpense, style: const TextStyle(fontWeight: FontWeight.w700)),
+      );
+    }
+    return null;
   }
 
   @override
@@ -96,7 +115,7 @@ class _HomeShellState extends State<HomeShell> {
             onPressed: _quickScanQr,
           ),
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: s.refresh,
             icon: const Icon(Icons.refresh_rounded, size: 21),
             onPressed: widget.store.loadAllData,
           ),
@@ -113,15 +132,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ],
       ),
-      floatingActionButton: (_index != 3 && widget.store.groups.isNotEmpty)
-          ? FloatingActionButton.extended(
-              backgroundColor: SplitNowColors.primary,
-              foregroundColor: Colors.white,
-              onPressed: () => openSplitNowExpenseSheet(context, store: widget.store),
-              icon: const Icon(Icons.add_rounded),
-              label: Text(s.addExpense, style: const TextStyle(fontWeight: FontWeight.w700)),
-            )
-          : null,
+      floatingActionButton: _buildFab(s),
       body: IndexedStack(index: _index, children: pages),
       bottomNavigationBar: NavigationBar(
         backgroundColor: SplitNowColors.surface,
@@ -140,8 +151,26 @@ class _HomeShellState extends State<HomeShell> {
             label: s.navFriends,
           ),
           NavigationDestination(
-            icon: const Icon(Icons.receipt_long_outlined),
-            selectedIcon: const Icon(Icons.receipt_long_rounded, color: SplitNowColors.primaryLight),
+            icon: Badge(
+              isLabelVisible: _totalActivityCount > 0,
+              backgroundColor: SplitNowColors.amber,
+              textColor: const Color(0xFF1F120A),
+              label: Text(
+                '$_totalActivityCount',
+                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900),
+              ),
+              child: const Icon(Icons.receipt_long_outlined),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: _totalActivityCount > 0,
+              backgroundColor: SplitNowColors.amber,
+              textColor: const Color(0xFF1F120A),
+              label: Text(
+                '$_totalActivityCount',
+                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900),
+              ),
+              child: const Icon(Icons.receipt_long_rounded, color: SplitNowColors.primaryLight),
+            ),
             label: s.navActivity,
           ),
           NavigationDestination(
