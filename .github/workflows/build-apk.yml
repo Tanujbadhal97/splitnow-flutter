@@ -137,12 +137,18 @@ jobs:
           cat /tmp/wt.log
           if [ $rc -ne 0 ]; then
             python3 - <<'PY'
-          import pathlib, re
-          txt = pathlib.Path('/tmp/wt.log').read_text(errors='replace')
-          for line in txt.splitlines():
-              if any(k in line for k in ('[E]', 'Expected:', 'Actual:', 'Bad state:', 'Test failed', 'EXCEPTION CAUGHT')):
-                  msg = line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')[:240]
-                  print(f'::error::{msg}')
+          import pathlib
+          lines = pathlib.Path('/tmp/wt.log').read_text(errors='replace').splitlines()
+          out = []
+          for i, line in enumerate(lines):
+              if 'EXCEPTION CAUGHT' in line:
+                  out.extend(lines[i+1:i+8])
+              elif '[E]' in line or 'Test failed' in line:
+                  out.append(line)
+          for msg in out[:8]:
+              s = msg.strip().replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')[:240]
+              if s:
+                  print(f'::error::{s}')
           PY
             exit $rc
           fi

@@ -112,6 +112,11 @@ void main() {
   });
 
   testWidgets('Expense sheet validates title/amount and shows accurate INR and JPY split ranges', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final store = SplitNowStore();
     final inrGroup = _sampleInrGroup();
     store.debugSeedForTest(uid: 'u_tanuj', seedGroups: [inrGroup, _sampleJpyGroup()]);
@@ -159,40 +164,42 @@ void main() {
     await tester.tap(find.text('Open INR'));
     await tester.pumpAndSettle();
 
-    final sheetScroll = find.byType(ListView).first;
+    final sheetScroll = find.descendant(
+      of: find.byType(ListView).first,
+      matching: find.byType(Scrollable),
+    ).first;
 
     // Tap Save with empty title -> inline error
     final saveBtn = find.widgetWithText(ElevatedButton, 'Save');
-    await tester.scrollUntilVisible(saveBtn, 250, scrollable: find.descendant(of: sheetScroll, matching: find.byType(Scrollable)).first);
+    await tester.scrollUntilVisible(saveBtn, 250, scrollable: sheetScroll);
     await tester.tap(saveBtn);
     await tester.pumpAndSettle();
     expect(find.text(const S('en').msgNeedTitle), findsOneWidget);
 
     // Scroll back to top, enter title, leave amount empty -> inline error
-    await tester.scrollUntilVisible(
-      find.widgetWithText(TextField, 'Title'),
-      -250,
-      scrollable: find.descendant(of: sheetScroll, matching: find.byType(Scrollable)).first,
-    );
-    await tester.enterText(find.widgetWithText(TextField, 'Title'), 'Cab ride');
-    await tester.scrollUntilVisible(saveBtn, 250, scrollable: find.descendant(of: sheetScroll, matching: find.byType(Scrollable)).first);
+    final titleField = find.widgetWithText(TextField, 'Title');
+    await tester.scrollUntilVisible(titleField, -250, scrollable: sheetScroll);
+    await tester.enterText(titleField, 'Cab ride');
+    await tester.scrollUntilVisible(saveBtn, 250, scrollable: sheetScroll);
     await tester.tap(saveBtn);
     await tester.pumpAndSettle();
     expect(find.text(const S('en').msgNeedAmount), findsOneWidget);
 
     // Scroll back to top, enter ₹100 across 3 equal members -> range ₹33.33–₹33.34 each
     final amtField = find.widgetWithText(TextField, 'Amount (₹)');
-    await tester.scrollUntilVisible(amtField, -250, scrollable: find.descendant(of: sheetScroll, matching: find.byType(Scrollable)).first);
+    await tester.scrollUntilVisible(amtField, -250, scrollable: sheetScroll);
     await tester.enterText(amtField, '100');
     await tester.pumpAndSettle();
     expect(find.text('₹33.33–₹33.34 each'), findsOneWidget);
 
-    // Close sheet and open JPY sheet
+    // Close sheet cleanly (scroll top first so close icon is hittable)
+    await tester.scrollUntilVisible(find.byTooltip('Cancel'), -250, scrollable: sheetScroll);
     await tester.tap(find.byTooltip('Cancel'));
     await tester.pumpAndSettle();
+
+    // Open JPY sheet and verify ¥33–¥34 each
     await tester.tap(find.text('Open JPY'));
     await tester.pumpAndSettle();
-
     final jpyAmtField = find.widgetWithText(TextField, 'Amount (¥)');
     await tester.enterText(jpyAmtField, '100');
     await tester.pumpAndSettle();
@@ -204,9 +211,12 @@ void main() {
     await tester.tap(find.text('Edit Existing'));
     await tester.pumpAndSettle();
 
-    final editList = find.byType(ListView).first;
+    final editScroll = find.descendant(
+      of: find.byType(ListView).first,
+      matching: find.byType(Scrollable),
+    ).first;
     final delBtn = find.widgetWithText(OutlinedButton, 'Delete');
-    await tester.scrollUntilVisible(delBtn, 250, scrollable: find.descendant(of: editList, matching: find.byType(Scrollable)).first);
+    await tester.scrollUntilVisible(delBtn, 250, scrollable: editScroll);
     await tester.tap(delBtn);
     await tester.pumpAndSettle();
     expect(find.text(const S('en').confirmDeleteExpenseTitle), findsOneWidget);
