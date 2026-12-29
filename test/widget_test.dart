@@ -159,25 +159,30 @@ void main() {
     await tester.tap(find.text('Open INR'));
     await tester.pumpAndSettle();
 
+    final sheetScroll = find.byType(ListView).first;
+
     // Tap Save with empty title -> inline error
     final saveBtn = find.widgetWithText(ElevatedButton, 'Save');
-    await tester.scrollUntilVisible(saveBtn, 200, scrollable: find.byType(Scrollable).last);
+    await tester.scrollUntilVisible(saveBtn, 250, scrollable: find.descendant(of: sheetScroll, matching: find.byType(Scrollable)).first);
     await tester.tap(saveBtn);
     await tester.pumpAndSettle();
     expect(find.text(const S('en').msgNeedTitle), findsOneWidget);
 
-    // Enter title, leave amount empty -> inline error
-    final titleField = find.widgetWithText(TextField, 'Title');
-    await tester.scrollUntilVisible(titleField, -200, scrollable: find.byType(Scrollable).last);
-    await tester.enterText(titleField, 'Cab ride');
-    await tester.scrollUntilVisible(saveBtn, 200, scrollable: find.byType(Scrollable).last);
+    // Scroll back to top, enter title, leave amount empty -> inline error
+    await tester.scrollUntilVisible(
+      find.widgetWithText(TextField, 'Title'),
+      -250,
+      scrollable: find.descendant(of: sheetScroll, matching: find.byType(Scrollable)).first,
+    );
+    await tester.enterText(find.widgetWithText(TextField, 'Title'), 'Cab ride');
+    await tester.scrollUntilVisible(saveBtn, 250, scrollable: find.descendant(of: sheetScroll, matching: find.byType(Scrollable)).first);
     await tester.tap(saveBtn);
     await tester.pumpAndSettle();
     expect(find.text(const S('en').msgNeedAmount), findsOneWidget);
 
-    // Enter ₹100 across 3 equal members -> range ₹33.33–₹33.34 each
-    final amtField = find.widgetWithText(TextField, 'Amount');
-    await tester.scrollUntilVisible(amtField, -200, scrollable: find.byType(Scrollable).last);
+    // Scroll back to top, enter ₹100 across 3 equal members -> range ₹33.33–₹33.34 each
+    final amtField = find.widgetWithText(TextField, 'Amount (₹)');
+    await tester.scrollUntilVisible(amtField, -250, scrollable: find.descendant(of: sheetScroll, matching: find.byType(Scrollable)).first);
     await tester.enterText(amtField, '100');
     await tester.pumpAndSettle();
     expect(find.text('₹33.33–₹33.34 each'), findsOneWidget);
@@ -188,7 +193,7 @@ void main() {
     await tester.tap(find.text('Open JPY'));
     await tester.pumpAndSettle();
 
-    final jpyAmtField = find.widgetWithText(TextField, 'Amount');
+    final jpyAmtField = find.widgetWithText(TextField, 'Amount (¥)');
     await tester.enterText(jpyAmtField, '100');
     await tester.pumpAndSettle();
     expect(find.text('¥33–¥34 each'), findsOneWidget);
@@ -199,8 +204,9 @@ void main() {
     await tester.tap(find.text('Edit Existing'));
     await tester.pumpAndSettle();
 
+    final editList = find.byType(ListView).first;
     final delBtn = find.widgetWithText(OutlinedButton, 'Delete');
-    await tester.scrollUntilVisible(delBtn, 250, scrollable: find.byType(Scrollable).last);
+    await tester.scrollUntilVisible(delBtn, 250, scrollable: find.descendant(of: editList, matching: find.byType(Scrollable)).first);
     await tester.tap(delBtn);
     await tester.pumpAndSettle();
     expect(find.text(const S('en').confirmDeleteExpenseTitle), findsOneWidget);
@@ -243,21 +249,26 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final detailScroll = find.descendant(
+      of: find.byType(ListView).first,
+      matching: find.byType(Scrollable),
+    ).first;
+
     expect(find.text('Outstanding'), findsOneWidget);
     expect(find.text('Who owes whom'), findsOneWidget);
 
-    // Revoke confirmation dialog
+    // Revoke confirmation dialog (top)
     final revokeBtn = find.widgetWithText(OutlinedButton, 'Revoke');
-    await tester.ensureVisible(revokeBtn);
+    await tester.scrollUntilVisible(revokeBtn, 150, scrollable: detailScroll);
     await tester.tap(revokeBtn);
     await tester.pumpAndSettle();
     expect(find.text(const S('en').confirmRevokeTitle), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
-    // Settle dialog validates 0 amount
+    // Settle dialog validates 0 amount (middle-top)
     final settleBtn = find.widgetWithText(ElevatedButton, 'Settle').first;
-    await tester.scrollUntilVisible(settleBtn, 200, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(settleBtn, 200, scrollable: detailScroll);
     await tester.tap(settleBtn);
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Amount'), '0');
@@ -267,23 +278,23 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
-    // Remove confirmation dialog on unused member
-    final removeBtn = find.widgetWithText(OutlinedButton, 'Remove');
-    await tester.scrollUntilVisible(removeBtn, 250, scrollable: find.byType(Scrollable).first);
-    await tester.tap(removeBtn);
-    await tester.pumpAndSettle();
-    expect(find.text(const S('en').confirmRemoveMemberTitle), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-
-    // Merge into… picker -> confirmation dialog
+    // Merge into… picker -> confirmation dialog (Rahul)
     final mergeBtn = find.widgetWithText(OutlinedButton, 'Merge into…').first;
-    await tester.scrollUntilVisible(mergeBtn, 150, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(mergeBtn, 200, scrollable: detailScroll);
     await tester.tap(mergeBtn);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Ishita').last);
     await tester.pumpAndSettle();
     expect(find.text(const S('en').confirmMergeTitle), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // Remove confirmation dialog on unused member (bottom)
+    final removeBtn = find.widgetWithText(OutlinedButton, 'Remove');
+    await tester.scrollUntilVisible(removeBtn, 200, scrollable: detailScroll);
+    await tester.tap(removeBtn);
+    await tester.pumpAndSettle();
+    expect(find.text(const S('en').confirmRemoveMemberTitle), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 

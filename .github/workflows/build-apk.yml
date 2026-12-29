@@ -130,7 +130,22 @@ jobs:
         run: dart run test/calc_test.dart
 
       - name: Run Flutter widget tests
-        run: flutter test test/widget_test.dart
+        run: |
+          set +e
+          flutter test test/widget_test.dart -r expanded > /tmp/wt.log 2>&1
+          rc=$?
+          cat /tmp/wt.log
+          if [ $rc -ne 0 ]; then
+            python3 - <<'PY'
+          import pathlib, re
+          txt = pathlib.Path('/tmp/wt.log').read_text(errors='replace')
+          for line in txt.splitlines():
+              if any(k in line for k in ('[E]', 'Expected:', 'Actual:', 'Bad state:', 'Test failed', 'EXCEPTION CAUGHT')):
+                  msg = line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')[:240]
+                  print(f'::error::{msg}')
+          PY
+            exit $rc
+          fi
 
       - name: Analyze Flutter project
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
