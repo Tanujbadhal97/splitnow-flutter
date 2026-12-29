@@ -7,6 +7,7 @@ import 'package:splitnow_flutter/screens/activity_tab.dart';
 import 'package:splitnow_flutter/screens/auth_screen.dart';
 import 'package:splitnow_flutter/screens/expense_sheet.dart';
 import 'package:splitnow_flutter/screens/group_detail_screen.dart';
+import 'package:splitnow_flutter/screens/home_shell.dart';
 import 'package:splitnow_flutter/services/splitnow_store.dart';
 import 'package:splitnow_flutter/theme/splitnow_theme.dart';
 
