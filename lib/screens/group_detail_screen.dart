@@ -364,26 +364,29 @@ class GroupDetailScreen extends StatelessWidget {
                                 runSpacing: 6,
                                 children: [
                                   if (canSelfMerge)
-                                    OutlinedButton(
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: SplitNowColors.amber,
-                                        side: const BorderSide(color: SplitNowColors.amber),
-                                        minimumSize: const Size(0, 32),
-                                      ),
-                                      onPressed: () async {
-                                        final err = await store.mergeMember(
-                                          groupId: g.id,
-                                          sourceId: m.id,
-                                          targetId: myMember.id,
-                                        );
-                                        if (context.mounted) {
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(content: Text(err ?? 'Merged into your account!')),
+                                    Builder(builder: (_) {
+                                      final self = myMember!;
+                                      return OutlinedButton(
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: SplitNowColors.amber,
+                                          side: const BorderSide(color: SplitNowColors.amber),
+                                          minimumSize: const Size(0, 32),
+                                        ),
+                                        onPressed: () async {
+                                          final err = await store.mergeMember(
+                                            groupId: g.id,
+                                            sourceId: m.id,
+                                            targetId: self.id,
                                           );
-                                        }
-                                      },
-                                      child: Text('This is me — Merge with ${myMember.name}'),
-                                    ),
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(content: Text(err ?? 'Merged into your account!')),
+                                            );
+                                          }
+                                        },
+                                        child: Text('This is me — Merge with ${self.name}'),
+                                      );
+                                    }),
                                   if (canMergeOwner)
                                     OutlinedButton(
                                       style: OutlinedButton.styleFrom(minimumSize: const Size(0, 32)),
