@@ -274,7 +274,14 @@ class GroupDetailScreen extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(s.memberBalances, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                    Expanded(
+                      child: Text(
+                        s.memberBalances,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                      ),
+                    ),
                     TextButton.icon(
                       onPressed: () => _openAddFriendSheet(context, g),
                       icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),

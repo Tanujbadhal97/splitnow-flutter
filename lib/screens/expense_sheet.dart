@@ -144,9 +144,13 @@ Future<void> openSplitNowExpenseSheet(
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    existing == null ? s.addExpense : s.editExpense,
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  Expanded(
+                    child: Text(
+                      existing == null ? s.addExpense : s.editExpense,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                    ),
                   ),
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -338,7 +342,9 @@ Future<void> openSplitNowExpenseSheet(
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(dateStr, style: const TextStyle(fontSize: 14)),
+                            Flexible(
+                              child: Text(dateStr, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+                            ),
                             const Icon(Icons.calendar_today_rounded, size: 15, color: SplitNowColors.muted),
                           ],
                         ),
@@ -364,7 +370,14 @@ Future<void> openSplitNowExpenseSheet(
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(s.paidBy, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Expanded(
+                    child: Text(
+                      s.paidBy,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
                   if (g.members.length > 1)
                     TextButton(
                       onPressed: () => setModalState(() {
@@ -416,26 +429,39 @@ Future<void> openSplitNowExpenseSheet(
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(s.splitAmong, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  if (currentPaise > 0)
-                    Text(
-                      preview.valid
-                          ? (splitMode == 'equal'
-                              ? formatSplitEachSummary(preview.splits, g.currency, hi: s.hi)
-                              : s.balanced)
-                          : (preview.reason == 'exact_mismatch'
-                              ? (s.hi
-                                  ? 'अंतर: ${formatMoney(preview.diffPaise, g.currency)}'
-                                  : 'Diff: ${formatMoney(preview.diffPaise, g.currency)}')
-                              : (preview.reason == 'percent_mismatch'
-                                  ? (s.hi ? 'कुल 100% होना चाहिए' : 'Must total 100%')
-                                  : (s.hi ? 'शेयर जांचें' : 'Check splits'))),
-                      style: TextStyle(
-                        color: preview.valid ? SplitNowColors.mint : SplitNowColors.amber,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                  Flexible(
+                    child: Text(
+                      s.splitAmong,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if (currentPaise > 0) ...[
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        preview.valid
+                            ? (splitMode == 'equal'
+                                ? formatSplitEachSummary(preview.splits, g.currency, hi: s.hi)
+                                : s.balanced)
+                            : (preview.reason == 'exact_mismatch'
+                                ? (s.hi
+                                    ? 'अंतर: ${formatMoney(preview.diffPaise, g.currency)}'
+                                    : 'Diff: ${formatMoney(preview.diffPaise, g.currency)}')
+                                : (preview.reason == 'percent_mismatch'
+                                    ? (s.hi ? 'कुल 100% होना चाहिए' : 'Must total 100%')
+                                    : (s.hi ? 'शेयर जांचें' : 'Check splits'))),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: preview.valid ? SplitNowColors.mint : SplitNowColors.amber,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
+                  ],
                 ],
               ),
               const SizedBox(height: 8),
