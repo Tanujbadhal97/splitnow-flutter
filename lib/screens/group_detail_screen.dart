@@ -8,6 +8,7 @@ import '../models/models.dart';
 import '../services/platform_intent.dart';
 import '../services/splitnow_store.dart';
 import '../theme/splitnow_theme.dart';
+import 'expense_sheet.dart';
 
 class GroupDetailScreen extends StatelessWidget {
   final SplitNowStore store;
@@ -72,7 +73,7 @@ class GroupDetailScreen extends StatelessWidget {
           floatingActionButton: FloatingActionButton.extended(
             backgroundColor: SplitNowColors.primary,
             foregroundColor: Colors.white,
-            onPressed: () => _openExpenseSheet(context, g, null),
+            onPressed: () => openSplitNowExpenseSheet(context, store: store, initialGroup: g),
             icon: const Icon(Icons.add_rounded),
             label: Text(s.addExpense, style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
@@ -426,7 +427,12 @@ class GroupDetailScreen extends StatelessWidget {
                 for (final exp in g.expenses) ...[
                   Card(
                     child: ListTile(
-                      onTap: () => _openExpenseSheet(context, g, exp),
+                      onTap: () => openSplitNowExpenseSheet(
+                        context,
+                        store: store,
+                        initialGroup: g,
+                        existing: exp,
+                      ),
                       leading: CircleAvatar(
                         backgroundColor: SplitNowColors.primary.withValues(alpha: 0.2),
                         child: Text(categoryById(exp.category).icon),
@@ -687,6 +693,7 @@ class GroupDetailScreen extends StatelessWidget {
     final phoneCtrl = TextEditingController();
     final emailCtrl = TextEditingController();
     bool saving = false;
+    String inlineError = '';
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -699,7 +706,13 @@ class GroupDetailScreen extends StatelessWidget {
             children: [
               Text(s.addFriend, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
               const SizedBox(height: 12),
-              TextField(controller: nameCtrl, decoration: InputDecoration(hintText: s.friendName)),
+              TextField(
+                controller: nameCtrl,
+                onChanged: (_) {
+                  if (inlineError.isNotEmpty) setModalState(() => inlineError = '');
+                },
+                decoration: InputDecoration(hintText: s.friendName),
+              ),
               const SizedBox(height: 10),
               Container(
                 decoration: BoxDecoration(
@@ -738,18 +751,43 @@ class GroupDetailScreen extends StatelessWidget {
                 keyboardType: TextInputType.emailAddress,
                 decoration: const InputDecoration(hintText: 'Email (optional)'),
               ),
+              if (inlineError.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: SplitNowColors.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: SplitNowColors.amber.withValues(alpha: 0.5)),
+                  ),
+                  child: Text(
+                    inlineError,
+                    style: const TextStyle(color: SplitNowColors.amber, fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               ElevatedButton(
                 onPressed: saving
                     ? null
                     : () async {
                         final name = nameCtrl.text.trim();
-                        if (name.isEmpty) return;
+                        if (name.isEmpty) {
+                          setModalState(() => inlineError = 'Enter your friend’s name.');
+                          return;
+                        }
                         final digits = normalizePhone(phoneCtrl.text);
+                        if (phoneCtrl.text.trim().isNotEmpty && digits.length != 10) {
+                          setModalState(() => inlineError = s.errBadPhone);
+                          return;
+                        }
                         final em = emailCtrl.text.trim().toLowerCase();
                         final c = SplitNowColors.chartPalette[g.members.length % SplitNowColors.chartPalette.length];
                         final hex = '#${c.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
-                        setModalState(() => saving = true);
+                        setModalState(() {
+                          saving = true;
+                          inlineError = '';
+                        });
                         final err = await store.addMemberToGroup(
                           g,
                           GroupMember(
@@ -763,9 +801,12 @@ class GroupDetailScreen extends StatelessWidget {
                         if (!ctx.mounted) return;
                         setModalState(() => saving = false);
                         if (err != null) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(err)));
+                          setModalState(() => inlineError = err);
                         } else {
                           Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Added "$name"!')),
+                          );
                         }
                       },
                 child: Text(s.addFriend),
@@ -809,413 +850,6 @@ class GroupDetailScreen extends StatelessWidget {
     );
   }
 
-  void _openExpenseSheet(BuildContext context, GroupModel g, ExpenseItem? existing) {
-    final s = S(store.lang);
-    final dups = detectDuplicateMembers(g);
-    final titleCtrl = TextEditingController(text: existing?.title ?? '');
-    final amtCtrl = TextEditingController(
-      text: existing != null ? formatPlainAmount(existing.amountPaise, g.currency) : '',
-    );
-    final noteCtrl = TextEditingController(text: existing?.note ?? '');
-    String dateStr = existing?.date ?? DateTime.now().toIso8601String().substring(0, 10);
-    String category = existing?.category ?? 'food';
-    String payerId = existing != null && existing.payers.isNotEmpty
-        ? existing.payers.first.memberId
-        : (g.members.isNotEmpty ? g.members.first.id : '');
-    bool multiPayer = existing != null && existing.payers.length > 1;
-    final payerCtrls = <String, TextEditingController>{
-      for (final m in g.members)
-        m.id: TextEditingController(
-          text: existing != null
-              ? (() {
-                  for (final p in existing.payers) {
-                    if (p.memberId == m.id) return formatPlainAmount(p.amountPaise, g.currency);
-                  }
-                  return '';
-                })()
-              : '',
-        ),
-    };
-    String splitMode = existing?.splitMode ?? 'equal';
-    final selectedIds = existing != null
-        ? existing.splits.map((x) => x.memberId).toList()
-        : g.members.map((m) => m.id).toList();
-    final customCtrls = <String, TextEditingController>{
-      for (final m in g.members)
-        m.id: TextEditingController(
-          text: existing != null
-              ? (() {
-                  for (final sp in existing.splits) {
-                    if (sp.memberId == m.id) {
-                      return splitMode == 'exact'
-                          ? formatPlainAmount(sp.amountPaise, g.currency)
-                          : sp.value.toString();
-                    }
-                  }
-                  return splitMode == 'shares' ? '1' : '';
-                })()
-              : (splitMode == 'shares' ? '1' : ''),
-        ),
-    };
-    final reqId = 'req_${DateTime.now().microsecondsSinceEpoch}';
-    bool saving = false;
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          final currentPaise = toPaise(amtCtrl.text);
-          final customMap = {
-            for (final id in selectedIds) id: customCtrls[id]?.text ?? '',
-          };
-          final preview = computeSplitsForMode(splitMode, currentPaise, selectedIds, customValues: customMap);
-          final previewMap = {for (final sp in preview.splits) sp.memberId: sp.amountPaise};
-
-          return DraggableScrollableSheet(
-            initialChildSize: 0.9,
-            minChildSize: 0.55,
-            maxChildSize: 0.97,
-            expand: false,
-            builder: (_, scrollCtrl) => ListView(
-              controller: scrollCtrl,
-              padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      existing == null ? s.addExpense : s.editExpense,
-                      style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-                    ),
-                    if (existing != null)
-                      TextButton.icon(
-                        onPressed: () async {
-                          final hist = await store.fetchExpenseHistory(g.id, existing.id);
-                          if (!ctx.mounted) return;
-                          showDialog<void>(
-                            context: ctx,
-                            builder: (dialogCtx) => AlertDialog(
-                              backgroundColor: SplitNowColors.surface,
-                              title: Text(s.history),
-                              content: SizedBox(
-                                width: 320,
-                                child: hist.isEmpty
-                                    ? const Text('No history entries yet.')
-                                    : SingleChildScrollView(
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: hist
-                                              .map((h) => Padding(
-                                                    padding: const EdgeInsets.only(bottom: 8),
-                                                    child: Text(
-                                                      'v${h.version} · ${h.actorName}: ${h.summary}',
-                                                      style: const TextStyle(fontSize: 13),
-                                                    ),
-                                                  ))
-                                              .toList(),
-                                        ),
-                                      ),
-                              ),
-                              actions: [
-                                TextButton(onPressed: () => Navigator.pop(dialogCtx), child: const Text('OK')),
-                              ],
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.history_rounded, size: 17),
-                        label: Text(s.history),
-                      ),
-                  ],
-                ),
-                if (dups.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  _DuplicateBanner(
-                    pair: dups.first,
-                    s: s,
-                    onMerge: () async {
-                      final err = await store.mergeMember(
-                        groupId: g.id,
-                        sourceId: dups.first.source.id,
-                        targetId: dups.first.target.id,
-                      );
-                      if (!ctx.mounted) return;
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(err ?? 'Merged! Re-open expense to verify splits.')),
-                      );
-                    },
-                  ),
-                ],
-                const SizedBox(height: 12),
-                TextField(controller: titleCtrl, decoration: InputDecoration(labelText: s.title)),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: amtCtrl,
-                        onChanged: (_) => setModalState(() {}),
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(
-                          labelText: '${s.amount} (${kCurrencies[g.currency]?.symbol ?? '₹'})',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: InkWell(
-                        onTap: () async {
-                          final initial = DateTime.tryParse(dateStr) ?? DateTime.now();
-                          final picked = await showDatePicker(
-                            context: ctx,
-                            initialDate: initial,
-                            firstDate: DateTime(2020),
-                            lastDate: DateTime(2035),
-                          );
-                          if (picked != null) {
-                            setModalState(() => dateStr = picked.toIso8601String().substring(0, 10));
-                          }
-                        },
-                        child: InputDecorator(
-                          decoration: InputDecoration(labelText: s.date),
-                          child: Text(dateStr),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: category,
-                  dropdownColor: SplitNowColors.surface2,
-                  decoration: const InputDecoration(labelText: 'Category'),
-                  items: kCategories
-                      .map((c) => DropdownMenuItem(
-                            value: c.id,
-                            child: Text('${c.icon} ${store.lang == 'hi' ? c.hi : c.en}'),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setModalState(() => category = v ?? 'food'),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(s.paidBy, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    if (g.members.length > 1)
-                      TextButton(
-                        onPressed: () => setModalState(() => multiPayer = !multiPayer),
-                        child: Text(multiPayer ? 'Single payer' : 'Multiple payers'),
-                      ),
-                  ],
-                ),
-                if (!multiPayer)
-                  DropdownButtonFormField<String>(
-                    initialValue: payerId,
-                    dropdownColor: SplitNowColors.surface2,
-                    items: g.members
-                        .map((m) => DropdownMenuItem(
-                              value: m.id,
-                              child: Text(m.name, overflow: TextOverflow.ellipsis),
-                            ))
-                        .toList(),
-                    onChanged: (v) => setModalState(() => payerId = v ?? payerId),
-                  )
-                else
-                  for (final m in g.members)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Row(
-                        children: [
-                          Expanded(child: Text(m.name)),
-                          SizedBox(
-                            width: 110,
-                            child: TextField(
-                              controller: payerCtrls[m.id],
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                              decoration: InputDecoration(
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                hintText: '0.00',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(s.splitAmong, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    if (currentPaise > 0 && !preview.valid)
-                      Text(
-                        preview.reason == 'exact_mismatch'
-                            ? 'Diff: ${formatMoney(preview.diffPaise, g.currency)}'
-                            : (preview.reason == 'percent_mismatch' ? 'Must total 100%' : 'Check splits'),
-                        style: const TextStyle(color: SplitNowColors.amber, fontSize: 12, fontWeight: FontWeight.w700),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final m in [
-                      ('equal', s.splitEqual),
-                      ('exact', s.splitExact),
-                      ('percent', s.splitPercent),
-                      ('shares', s.splitShares),
-                    ])
-                      ChoiceChip(
-                        label: Text(m.$2),
-                        selected: splitMode == m.$1,
-                        onSelected: (_) => setModalState(() => splitMode = m.$1),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                for (final m in g.members)
-                  CheckboxListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    value: selectedIds.contains(m.id),
-                    onChanged: (checked) => setModalState(() {
-                      if (checked == true && !selectedIds.contains(m.id)) {
-                        selectedIds.add(m.id);
-                      } else if (checked == false && selectedIds.length > 1) {
-                        selectedIds.remove(m.id);
-                      }
-                    }),
-                    title: Text(m.name),
-                    subtitle: selectedIds.contains(m.id) && currentPaise > 0
-                        ? Text(
-                            formatMoney(previewMap[m.id] ?? 0, g.currency),
-                            style: const TextStyle(color: SplitNowColors.mint, fontSize: 11.5),
-                          )
-                        : null,
-                    secondary: splitMode == 'equal' || !selectedIds.contains(m.id)
-                        ? null
-                        : SizedBox(
-                            width: 92,
-                            child: TextField(
-                              controller: customCtrls[m.id],
-                              onChanged: (_) => setModalState(() {}),
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                              decoration: InputDecoration(
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                hintText: splitMode == 'percent' ? '%' : (splitMode == 'shares' ? '1' : '0'),
-                              ),
-                            ),
-                          ),
-                  ),
-                const SizedBox(height: 10),
-                TextField(controller: noteCtrl, decoration: InputDecoration(labelText: s.note)),
-                const SizedBox(height: 16),
-                ElevatedButton(
-                  onPressed: saving
-                      ? null
-                      : () async {
-                          final paise = toPaise(amtCtrl.text);
-                          final title = titleCtrl.text.trim();
-                          if (title.isEmpty || paise <= 0) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(content: Text('Enter a valid title and amount.')),
-                            );
-                            return;
-                          }
-                          final payers = <ExpensePayer>[];
-                          if (!multiPayer) {
-                            payers.add(ExpensePayer(memberId: payerId, amountPaise: paise));
-                          } else {
-                            var sumP = 0;
-                            for (final m in g.members) {
-                              final pAmt = toPaise(payerCtrls[m.id]?.text ?? '');
-                              if (pAmt > 0) {
-                                sumP += pAmt;
-                                payers.add(ExpensePayer(memberId: m.id, amountPaise: pAmt));
-                              }
-                            }
-                            if (sumP != paise || payers.isEmpty) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Payer amounts (${formatMoney(sumP, g.currency)}) must equal total (${formatMoney(paise, g.currency)}).',
-                                  ),
-                                ),
-                              );
-                              return;
-                            }
-                          }
-                          final mapVals = {
-                            for (final id in selectedIds) id: customCtrls[id]?.text ?? '',
-                          };
-                          final res = computeSplitsForMode(splitMode, paise, selectedIds, customValues: mapVals);
-                          if (!res.valid) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              SnackBar(content: Text('Check split values (${res.reason}).')),
-                            );
-                            return;
-                          }
-                          setModalState(() => saving = true);
-                          final err = await store.saveExpense(
-                            group: g,
-                            existing: existing,
-                            title: title,
-                            amountPaise: paise,
-                            category: category,
-                            date: dateStr,
-                            note: noteCtrl.text,
-                            payers: payers,
-                            splitMode: splitMode,
-                            splits: res.splits,
-                            clientRequestId: reqId,
-                          );
-                          if (!ctx.mounted) return;
-                          setModalState(() => saving = false);
-                          if (err != null) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(err)));
-                          } else {
-                            Navigator.pop(ctx);
-                          }
-                        },
-                  child: saving
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
-                        )
-                      : Text(s.save),
-                ),
-                if (existing != null) ...[
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: SplitNowColors.danger,
-                      side: const BorderSide(color: SplitNowColors.danger),
-                      minimumSize: const Size.fromHeight(44),
-                    ),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      final err = await store.deleteExpense(g, existing);
-                      if (err != null && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
-                      }
-                    },
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: Text(s.delete),
-                  ),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
 }
 
 class _MetricCard extends StatelessWidget {

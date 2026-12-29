@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../calc/split_calc.dart';
 import '../i18n/strings.dart';
 import '../models/models.dart';
+import '../services/platform_intent.dart';
 import '../services/splitnow_store.dart';
 import '../theme/splitnow_theme.dart';
 import 'group_detail_screen.dart';
@@ -338,12 +339,19 @@ class GroupsTab extends StatelessWidget {
                   onPressed: saving
                       ? null
                       : () async {
+                          if (nameCtrl.text.trim().isEmpty) {
+                            setModalState(() => warnText = 'Enter a group name (e.g. Goa Trip).');
+                            return;
+                          }
                           final pendingName = friendNameCtrl.text.trim();
                           if (pendingName.isNotEmpty &&
                               !_looksLikeSelf(pendingName, normalizePhone(friendPhoneCtrl.text))) {
                             tryAddTypedFriend(setModalState);
                           }
-                          setModalState(() => saving = true);
+                          setModalState(() {
+                            saving = true;
+                            warnText = '';
+                          });
                           final err = await store.createGroup(
                             name: nameCtrl.text,
                             theme: theme,
@@ -353,7 +361,7 @@ class GroupsTab extends StatelessWidget {
                           if (!ctx.mounted) return;
                           setModalState(() => saving = false);
                           if (err != null) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(err)));
+                            setModalState(() => warnText = err);
                           } else {
                             Navigator.pop(ctx);
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -381,6 +389,7 @@ class GroupsTab extends StatelessWidget {
     final s = S(store.lang);
     final codeCtrl = TextEditingController();
     bool joining = false;
+    String inlineError = '';
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -399,26 +408,87 @@ class GroupsTab extends StatelessWidget {
               Text(s.joinGroup, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
               const SizedBox(height: 6),
               const Text(
-                'Enter code (SN-XXXXXX) or paste the full invite link.',
+                'Scan a friend’s SplitNow QR code, or enter code / paste the invite link.',
                 style: TextStyle(color: SplitNowColors.muted, fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: SplitNowColors.mint,
+                  foregroundColor: const Color(0xFF06231C),
+                ),
+                onPressed: joining
+                    ? null
+                    : () async {
+                        final scan = await PlatformIntent.scanQr();
+                        if (!ctx.mounted) return;
+                        if (scan.cancelled) return;
+                        if (scan.error != null) {
+                          setModalState(() => inlineError = scan.error!);
+                          return;
+                        }
+                        codeCtrl.text = scan.value ?? '';
+                        setModalState(() {
+                          joining = true;
+                          inlineError = '';
+                        });
+                        final err = await store.joinGroupByCode(codeCtrl.text);
+                        if (!ctx.mounted) return;
+                        setModalState(() => joining = false);
+                        if (err != null) {
+                          setModalState(() => inlineError = err);
+                        } else {
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Joined group!')),
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+                label: Text(store.lang == 'hi' ? 'QR कोड स्कैन करें' : 'Scan QR code'),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: codeCtrl,
                 textCapitalization: TextCapitalization.characters,
+                onChanged: (_) {
+                  if (inlineError.isNotEmpty) setModalState(() => inlineError = '');
+                },
                 decoration: InputDecoration(hintText: s.enterInviteCode),
               ),
+              if (inlineError.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: SplitNowColors.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: SplitNowColors.amber.withValues(alpha: 0.5)),
+                  ),
+                  child: Text(
+                    inlineError,
+                    style: const TextStyle(color: SplitNowColors.amber, fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               ElevatedButton(
                 onPressed: joining
                     ? null
                     : () async {
-                        setModalState(() => joining = true);
+                        if (codeCtrl.text.trim().isEmpty) {
+                          setModalState(() => inlineError = 'Enter an invite code or scan a QR code.');
+                          return;
+                        }
+                        setModalState(() {
+                          joining = true;
+                          inlineError = '';
+                        });
                         final err = await store.joinGroupByCode(codeCtrl.text);
                         if (!ctx.mounted) return;
                         setModalState(() => joining = false);
                         if (err != null) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(err)));
+                          setModalState(() => inlineError = err);
                         } else {
                           Navigator.pop(ctx);
                           ScaffoldMessenger.of(context).showSnackBar(

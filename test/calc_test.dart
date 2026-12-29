@@ -24,9 +24,11 @@ void expect(Object? actual, Object? expected, [String msg = '']) {
 }
 
 void main() {
-  test('toPaise handles integers, decimals, and invalid input safely', () {
+  test('toPaise handles integers, decimals, commas, currency symbols, and invalid input safely', () {
     expect(toPaise('100'), 10000);
     expect(toPaise('12.34'), 1234);
+    expect(toPaise('1,250.50'), 125050);
+    expect(toPaise('₹500'), 50000);
     expect(toPaise('0.01'), 1);
     expect(toPaise('-5'), 0);
     expect(toPaise('abc'), 0);

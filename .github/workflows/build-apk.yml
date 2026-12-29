@@ -57,6 +57,12 @@ jobs:
             mkdir -p "android/app/src/main/res/$d"
             cp /tmp/splitnow_backup/ic_launcher.png "android/app/src/main/res/$d/ic_launcher.png"
           done
+          # Inject Google Play Services Code Scanner for zero-permission native QR scanning
+          if [ -f android/app/build.gradle.kts ]; then
+            printf '\ndependencies {\n    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")\n}\n' >> android/app/build.gradle.kts
+          elif [ -f android/app/build.gradle ]; then
+            printf "\ndependencies {\n    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'\n}\n" >> android/app/build.gradle
+          fi
           rm -rf /tmp/splitnow_skel /tmp/splitnow_backup
 
       - name: Get packages

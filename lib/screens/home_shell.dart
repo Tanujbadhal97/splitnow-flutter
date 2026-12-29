@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../i18n/strings.dart';
+import '../services/platform_intent.dart';
 import '../services/splitnow_store.dart';
 import '../theme/splitnow_theme.dart';
 import 'account_tab.dart';
 import 'activity_tab.dart';
+import 'expense_sheet.dart';
 import 'friends_tab.dart';
 import 'groups_tab.dart';
 
@@ -18,6 +20,21 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
+
+  Future<void> _quickScanQr() async {
+    final scan = await PlatformIntent.scanQr();
+    if (!mounted || scan.cancelled) return;
+    if (scan.error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(scan.error!)));
+      return;
+    }
+    final err = await widget.store.joinGroupByCode(scan.value ?? '');
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(err ?? 'Joined group!')),
+    );
+    if (err == null) setState(() => _index = 0);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +60,7 @@ class _HomeShellState extends State<HomeShell> {
         actions: [
           if (widget.store.syncing)
             const Padding(
-              padding: EdgeInsets.only(right: 12),
+              padding: EdgeInsets.only(right: 8),
               child: Center(
                 child: SizedBox(
                   width: 16,
@@ -52,6 +69,11 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
             ),
+          IconButton(
+            tooltip: 'Scan QR to join group',
+            icon: const Icon(Icons.qr_code_scanner_rounded, size: 21, color: SplitNowColors.mint),
+            onPressed: _quickScanQr,
+          ),
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh_rounded, size: 21),
@@ -70,6 +92,15 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ],
       ),
+      floatingActionButton: (_index != 3 && widget.store.groups.isNotEmpty)
+          ? FloatingActionButton.extended(
+              backgroundColor: SplitNowColors.primary,
+              foregroundColor: Colors.white,
+              onPressed: () => openSplitNowExpenseSheet(context, store: widget.store),
+              icon: const Icon(Icons.add_rounded),
+              label: Text(s.addExpense, style: const TextStyle(fontWeight: FontWeight.w700)),
+            )
+          : null,
       body: IndexedStack(index: _index, children: pages),
       bottomNavigationBar: NavigationBar(
         backgroundColor: SplitNowColors.surface,

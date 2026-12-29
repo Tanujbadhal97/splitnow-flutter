@@ -1,5 +1,12 @@
 import 'package:flutter/services.dart';
 
+class QrScanResult {
+  final String? value;
+  final bool cancelled;
+  final String? error;
+  const QrScanResult({this.value, this.cancelled = false, this.error});
+}
+
 class PlatformIntent {
   static const MethodChannel _channel = MethodChannel('run.cloud.splitnow/intent');
 
@@ -30,6 +37,19 @@ class PlatformIntent {
       return await _channel.invokeMethod<String>('getStorageDir');
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<QrScanResult> scanQr() async {
+    try {
+      final val = await _channel.invokeMethod<String?>('scanQr');
+      if (val == null) return const QrScanResult(cancelled: true);
+      if (val.trim().isEmpty) return const QrScanResult(cancelled: true);
+      return QrScanResult(value: val.trim());
+    } on PlatformException catch (e) {
+      return QrScanResult(error: e.message ?? 'QR scanner unavailable. Paste invite code or link.');
+    } catch (_) {
+      return const QrScanResult(error: 'QR scanner unavailable. Paste invite code or link.');
     }
   }
 }

@@ -5,7 +5,7 @@ import '../i18n/strings.dart';
 import '../models/models.dart';
 import '../services/splitnow_store.dart';
 import '../theme/splitnow_theme.dart';
-import 'group_detail_screen.dart';
+import 'expense_sheet.dart';
 
 class ActivityTab extends StatefulWidget {
   final SplitNowStore store;
@@ -28,9 +28,11 @@ class _ActivityTabState extends State<ActivityTab> {
       if (_groupFilter != 'all' && g.id != _groupFilter) continue;
       for (final e in g.expenses) {
         if (_category != 'all' && e.category != _category) continue;
+        final payerNames = e.payers.map((p) => g.memberById(p.memberId).name).join(', ');
         if (_query.isNotEmpty &&
             !e.title.toLowerCase().contains(_query) &&
-            !g.name.toLowerCase().contains(_query)) {
+            !g.name.toLowerCase().contains(_query) &&
+            !payerNames.toLowerCase().contains(_query)) {
           continue;
         }
         entries.add(_ActEntry.expense(g, e));
@@ -47,7 +49,11 @@ class _ActivityTabState extends State<ActivityTab> {
         }
       }
     }
-    entries.sort((a, b) => b.date.compareTo(a.date));
+    entries.sort((a, b) {
+      final cmp = b.date.compareTo(a.date);
+      if (cmp != 0) return cmp;
+      return (b.sortTime ?? DateTime(2000)).compareTo(a.sortTime ?? DateTime(2000));
+    });
 
     return RefreshIndicator(
       color: SplitNowColors.mint,
@@ -124,9 +130,30 @@ class _ActivityTabState extends State<ActivityTab> {
             child: entries.isEmpty
                 ? ListView(
                     children: [
-                      const SizedBox(height: 120),
+                      const SizedBox(height: 90),
                       Center(
-                        child: Text(s.noActivity, style: const TextStyle(color: SplitNowColors.muted)),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Column(
+                            children: [
+                              const Icon(Icons.receipt_long_outlined, size: 42, color: SplitNowColors.muted),
+                              const SizedBox(height: 10),
+                              Text(s.noActivity, style: const TextStyle(color: SplitNowColors.muted, fontSize: 14.5)),
+                              if (widget.store.groups.isNotEmpty) ...[
+                                const SizedBox(height: 14),
+                                ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(minimumSize: const Size(180, 44)),
+                                  onPressed: () => openSplitNowExpenseSheet(
+                                    context,
+                                    store: widget.store,
+                                  ),
+                                  icon: const Icon(Icons.add_rounded),
+                                  label: Text(s.addExpense),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                   )
@@ -136,29 +163,61 @@ class _ActivityTabState extends State<ActivityTab> {
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, idx) {
                       final item = entries[idx];
+                      final exp = item.expense;
+                      final st = item.settlement;
+                      final subtitle = exp != null
+                          ? '${item.group.name} · Paid by ${exp.payers.length > 1 ? '${exp.payers.length} payers' : (exp.payers.isNotEmpty ? item.group.memberById(exp.payers.first.memberId).name : 'Member')} · ${item.date}'
+                          : '${item.group.name} · Settlement · ${item.date}';
                       return Card(
                         child: ListTile(
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  GroupDetailScreen(store: widget.store, groupId: item.group.id),
-                            ),
-                          ),
+                          onTap: () {
+                            if (exp != null) {
+                              openSplitNowExpenseSheet(
+                                context,
+                                store: widget.store,
+                                initialGroup: item.group,
+                                existing: exp,
+                              );
+                            } else if (st != null) {
+                              _confirmUndo(context, item.group, st, s);
+                            }
+                          },
                           leading: CircleAvatar(
                             backgroundColor: item.isSettlement
                                 ? SplitNowColors.mint.withValues(alpha: 0.18)
                                 : SplitNowColors.primary.withValues(alpha: 0.18),
                             child: Text(item.icon),
                           ),
-                          title: Text(
-                            item.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              if (exp != null && exp.version > 1)
+                                Container(
+                                  margin: const EdgeInsets.only(left: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: SplitNowColors.surface2,
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  child: Text(
+                                    'v${exp.version}',
+                                    style: const TextStyle(fontSize: 10, color: SplitNowColors.muted),
+                                  ),
+                                ),
+                            ],
                           ),
                           subtitle: Text(
-                            '${item.group.name} · ${item.date}',
-                            style: const TextStyle(color: SplitNowColors.muted, fontSize: 12),
+                            subtitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: SplitNowColors.muted, fontSize: 11.5),
                           ),
                           trailing: Text(
                             formatMoney(item.amountPaise, item.group.currency),
@@ -176,20 +235,53 @@ class _ActivityTabState extends State<ActivityTab> {
       ),
     );
   }
+
+  void _confirmUndo(BuildContext context, GroupModel g, SettlementItem st, S s) {
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: SplitNowColors.surface,
+        title: Text('${s.undo}?'),
+        content: Text(
+          'Undo ${formatMoney(st.amountPaise, g.currency)} from ${g.memberById(st.fromId).name} to ${g.memberById(st.toId).name}?',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: Text(s.cancel)),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(minimumSize: const Size(90, 40)),
+            onPressed: () async {
+              Navigator.pop(dCtx);
+              final err = await widget.store.undoSettlement(g, st.id);
+              if (err != null && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+              }
+            },
+            child: Text(s.undo),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _ActEntry {
   final GroupModel group;
+  final ExpenseItem? expense;
+  final SettlementItem? settlement;
   final String title;
   final String date;
+  final DateTime? sortTime;
   final int amountPaise;
   final String icon;
   final bool isSettlement;
 
   _ActEntry._({
     required this.group,
+    this.expense,
+    this.settlement,
     required this.title,
     required this.date,
+    this.sortTime,
     required this.amountPaise,
     required this.icon,
     required this.isSettlement,
@@ -197,8 +289,10 @@ class _ActEntry {
 
   factory _ActEntry.expense(GroupModel g, ExpenseItem e) => _ActEntry._(
         group: g,
+        expense: e,
         title: e.title,
         date: e.date,
+        sortTime: e.updatedAt ?? e.createdAt,
         amountPaise: e.amountPaise,
         icon: categoryById(e.category).icon,
         isSettlement: false,
@@ -206,8 +300,10 @@ class _ActEntry {
 
   factory _ActEntry.settlement(GroupModel g, SettlementItem s, String label) => _ActEntry._(
         group: g,
+        settlement: s,
         title: label,
         date: s.date,
+        sortTime: s.createdAt,
         amountPaise: s.amountPaise,
         icon: '💸',
         isSettlement: true,

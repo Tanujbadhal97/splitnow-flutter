@@ -62,7 +62,9 @@ String formatPhone(String raw) {
 }
 
 int toPaise(String str) {
-  final n = double.tryParse(str.trim());
+  final cleaned = str.replaceAll(RegExp(r'[\s,₹\$€£¥฿]'), '').trim();
+  if (cleaned.isEmpty) return 0;
+  final n = double.tryParse(cleaned);
   if (n == null || !n.isFinite || n < 0) return 0;
   return (n * 100).round();
 }

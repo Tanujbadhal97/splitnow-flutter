@@ -2,6 +2,9 @@ package run.cloud.splitnow
 
 import android.content.Intent
 import android.net.Uri
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -46,6 +49,27 @@ class MainActivity : FlutterActivity() {
                     }
                     "getStorageDir" -> {
                         result.success(filesDir.absolutePath)
+                    }
+                    "scanQr" -> {
+                        try {
+                            val options = GmsBarcodeScannerOptions.Builder()
+                                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                                .enableAutoZoom()
+                                .build()
+                            val scanner = GmsBarcodeScanning.getClient(this, options)
+                            scanner.startScan()
+                                .addOnSuccessListener { barcode ->
+                                    result.success(barcode.rawValue ?: "")
+                                }
+                                .addOnCanceledListener {
+                                    result.success(null)
+                                }
+                                .addOnFailureListener { err ->
+                                    result.error("QR_SCAN_FAILED", err.message ?: "QR scanner unavailable", null)
+                                }
+                        } catch (e: Exception) {
+                            result.error("QR_SCAN_UNAVAILABLE", e.message ?: "QR scanner unavailable", null)
+                        }
                     }
                     else -> result.notImplemented()
                 }
